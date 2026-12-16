@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+:root {
+  --ink-950: #05060a;
+  --ink-900: #08090f;
+  --ink-850: #0d1018;
+  --ink-800: #131722;
+  --on-dark: #f4f5f8;
+  --on-dark-muted: #939bb0;
+  --line-dark: rgba(255, 255, 255, 0.09);
+  --line-dark-strong: rgba(255, 255, 255, 0.18);
+
+  --paper: #f4f5f8;
+  --paper-raised: #ffffff;
+  --ink: #0b0d12;
+  --ink-muted: #525866;
+  --line-light: rgba(11, 13, 18, 0.12);
+
+  --signal-cobalt: #4f7cff;
+  --signal-emerald: #22c55e;
+  --signal-amber: #f59e0b;
+  --signal-crimson: #ef4444;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--ink-900);
+  color: var(--on-dark);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-serif-editorial {
+  font-family: var(--font-serif), Georgia, serif;
+}
+
+/* Subtle architectural coordinate grid behind the control room */
+.bg-coord-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* Live pulsing beacon dot */
+@keyframes pulse-beacon {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+.beacon-dot {
+  animation: pulse-beacon 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beacon-dot {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

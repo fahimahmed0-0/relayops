@@ -1,0 +1,11 @@
+node_modules/
+.next/
+next-env.d.ts
+dist/
+.pglite/
+data/
+.env
+.env.local
+test-results/
+playwright-report/
+*.tsbuildinfo

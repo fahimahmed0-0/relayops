@@ -1,0 +1,68 @@
+import { NextResponse } from 'next/server';
+import { asc, desc, eq } from 'drizzle-orm';
+import {
+  agentRuns,
+  approvalRequests,
+  auditLogs,
+  getDb,
+  incidents,
+  resolveConfiguredProvider,
+  traceSteps,
+} from '@relayops/core';
+import { getOrCreateWorkspace, workspaceCookieHeader } from '@/lib/workspace';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: Request) {
+  const { workspaceId, cookieValue, isNew } = await getOrCreateWorkspace(
+    req.headers.get('x-relayops-workspace'),
+  );
+  const { db, engine } = await getDb();
+
+  const [wsIncidents, wsRuns, wsSteps, wsApprovals, wsAudit] = await Promise.all([
+    db
+      .select()
+      .from(incidents)
+      .where(eq(incidents.workspaceId, workspaceId))
+      .orderBy(desc(incidents.createdAt)),
+    db
+      .select()
+      .from(agentRuns)
+      .where(eq(agentRuns.workspaceId, workspaceId))
+      .orderBy(desc(agentRuns.createdAt)),
+    db
+      .select()
+      .from(traceSteps)
+      .where(eq(traceSteps.workspaceId, workspaceId))
+      .orderBy(asc(traceSteps.seq)),
+    db
+      .select()
+      .from(approvalRequests)
+      .where(eq(approvalRequests.workspaceId, workspaceId))
+      .orderBy(desc(approvalRequests.createdAt)),
+    db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.workspaceId, workspaceId))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(50),
+  ]);
+
+  const llm = resolveConfiguredProvider('auto');
+  const res = NextResponse.json({
+    workspaceId,
+    engine,
+    llmProvider: llm.provider,
+    llmModel: llm.model,
+    incidents: wsIncidents,
+    runs: wsRuns,
+    steps: wsSteps,
+    approvals: wsApprovals,
+    auditLogs: wsAudit,
+  });
+
+  if (isNew && !req.headers.get('x-relayops-workspace')) {
+    res.headers.set('Set-Cookie', workspaceCookieHeader(cookieValue));
+  }
+  return res;
+}
