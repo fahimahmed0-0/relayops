@@ -18,7 +18,7 @@
 | **Phase 4** | Automated Eval & Red-Team Benchmark (`36` Cases) | `DONE` | `36/36 (100%)` PASS · `100%` Injection Block · `15ms/36ms` p50/p95 |
 | **Phase 5** | Next.js 16 API Routes, SSE Streaming, Rate Limits & MCP HTTP | `DONE` | `T5.1`–`T5.5` PASS (`next build` + `19/19` tests) |
 | **Phase 6** | Editorial GSAP Control Room UI (`/`, `/store`, `/evals`) & E2E | `DONE` | `T6.1`–`T6.6` PASS (`2/2` Playwright + `1440x900` & `390x844` visual audit) |
-| **Phase 7** | CI/CD, Documentation, `$0/mo` Deploy Readiness & Portfolio Update | `READY FOR DEPLOY` | CI workflow, `README.md`, `apps/web/vercel.json` complete; awaiting GitHub push + Neon/Vercel link (`T7.1`–`T7.4`) |
+| **Phase 7** | CI/CD, Documentation, `$0/mo` Deploy Readiness & Portfolio Update | `CI GREEN · READY FOR NEON/VERCEL` | `fahimahmed0-0/relayops` live · GitHub CI run `49743165035` PASS (`1m44s`); remaining: Neon + Vercel link (`T7.1`–`T7.4`) |
 
 ---
 
