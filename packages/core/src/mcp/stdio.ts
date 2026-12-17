@@ -1,10 +1,10 @@
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { getDb } from '../db/client';
-import { createRelayOpsMcpServer } from './server';
+import { createAuditMcpServer } from './server';
 
 async function main() {
   const { db } = await getDb();
-  serveStdio(() => createRelayOpsMcpServer(db), {
+  serveStdio(() => createAuditMcpServer(db), {
     onerror: (error) => {
       console.error('[relayops-mcp:stdio]', error);
     },

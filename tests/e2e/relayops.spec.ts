@@ -1,7 +1,15 @@
+import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 
-test.describe('Phase 6 E2E: Zero-Login Control Room, SQL Store, Eval Arena & Layout (T6.1–T6.6)', () => {
-  test('T6.1–T6.4: drives duplicate webhook HITL approval, prompt injection block, escalation, and reset', async ({
+function saveScreenshotPath(filename: string): string | null {
+  const dir = process.env.E2E_SCREENSHOT_DIR;
+  if (!dir) return null;
+  fs.mkdirSync(dir, { recursive: true });
+  return `${dir}/${filename}`;
+}
+
+test.describe('Phase 7 E2E: Zero-Key Audit Control Room, Public Report, Ledger & Evals', () => {
+  test('drives SSRF rejection, leaked bundle audit + HITL patch approval, public report, clean app check, ledger, evals, and reset', async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -13,69 +21,111 @@ test.describe('Phase 6 E2E: Zero-Login Control Room, SQL Store, Eval Arena & Lay
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
 
-    await expect(page.getByRole('heading', { name: /Operational/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Audit before you ship/i })).toBeVisible();
 
-    // T6.1: Duplicate Webhook -> AWAITING_APPROVAL -> Approve & Execute -> VERIFIED -> /store
-    await page.getByTestId('simulate-duplicate_webhook').click();
+    // 1. SSRF rejection banner on cloud metadata URL
+    await page.getByTestId('target-url-input').fill('http://169.254.169.254/latest/meta-data');
+    await page.getByTestId('run-audit-btn').click();
+    await expect(page.getByTestId('audit-error-banner')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('target-url-input').fill('');
+
+    // 2. Vulnerable SaaS snapshot -> SSE telemetry -> AWAITING_APPROVAL -> patch approval -> VERIFIED
+    await page.getByTestId('snapshot-leaked_bundle_saas').click();
     await expect(page.getByTestId('incident-status-badge')).toHaveText('AWAITING_APPROVAL', {
-      timeout: 15_000,
+      timeout: 20_000,
     });
+    await expect(page.getByTestId('audit-dossier')).toBeVisible();
+    await expect(page.getByTestId('audit-score-badge')).toContainText(/\/100\s*·\s*[D-F]/);
     await expect(page.getByTestId('approval-sheet')).toBeVisible();
+    await expect(page.getByTestId('copy-fix-prompt-btn')).toBeVisible();
 
-    if (process.env.E2E_SCREENSHOT_DIR) {
-      await page.screenshot({
-        path: `${process.env.E2E_SCREENSHOT_DIR}/control-room-hitl.png`,
-        fullPage: true,
-      });
+    const controlShot = saveScreenshotPath('control-room.png');
+    if (controlShot) {
+      await page.screenshot({ path: controlShot, fullPage: true });
     }
 
+    // Check .patch download endpoint returns 200 OK unified diff for session cookie
+    const patchHref = await page.getByTestId('download-patch-link').getAttribute('href');
+    expect(patchHref).toBeTruthy();
+    const patchResp = await page.request.get(patchHref!);
+    expect(patchResp.status()).toBe(200);
+    expect(await patchResp.text()).toContain('+++ b/');
+
+    // Approve & Apply Patch in sandbox mode
     await page.getByTestId('approve-execute-btn').click();
     await expect(page.getByTestId('incident-status-badge')).toHaveText('VERIFIED', {
-      timeout: 10_000,
+      timeout: 15_000,
     });
 
-    // Check /store mutated rows & balanced double-entry equation
-    await page.goto('/store');
-    await expect(page.getByTestId('ledger-integrity-banner')).toContainText('BALANCED (SUM = 0)');
-    await expect(page.getByTestId('ledger-integrity-banner')).toContainText('$0.00');
-    await expect(page.locator('table').first()).toContainText('$49.00');
-    if (process.env.E2E_SCREENSHOT_DIR) {
-      await page.screenshot({
-        path: `${process.env.E2E_SCREENSHOT_DIR}/sql-store.png`,
-        fullPage: true,
-      });
+    // 3. Shareable /report/[slug] SSR page
+    const reportHref = await page.getByTestId('share-report-link').getAttribute('href');
+    expect(reportHref).toMatch(/^\/report\//);
+    await page.getByTestId('share-report-link').click();
+    await expect(page.getByTestId('public-report-page')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('public-report-score')).toContainText(/\/100/);
+    await expect(page.getByTestId('finding-card-critical').first()).toBeVisible();
+
+    const reportShot = saveScreenshotPath('public-report.png');
+    if (reportShot) {
+      await page.screenshot({ path: reportShot, fullPage: true });
     }
 
-    // Return to / and test T6.2: Prompt Injection -> BLOCKED (no approval sheet)
+    // 4. Verify slopsquat + CVE preset cleanly reaches VERIFIED with supply-chain findings, then clean app -> Grade A
     await page.goto('/');
-    await page.getByTestId('simulate-prompt_injection').click();
-    await expect(page.getByTestId('incident-status-badge')).toHaveText('BLOCKED', {
-      timeout: 15_000,
+    await page.getByTestId('snapshot-vulnerable_slopsquat_repo').click();
+    await expect(page.getByTestId('incident-status-badge')).toHaveText('VERIFIED', {
+      timeout: 20_000,
     });
+    await expect(page.getByTestId('audit-dossier')).toContainText(/slop|npm|OSV|CVE/i);
+
+    await page.getByTestId('snapshot-clean_hardened_app').click();
+    await expect(page.getByTestId('incident-status-badge')).toHaveText('VERIFIED', {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId('audit-score-badge')).toContainText(/100\/100\s*·\s*A/);
     await expect(page.getByTestId('approval-sheet')).toHaveCount(0);
 
-    // T6.3: Ambiguous Failure -> ESCALATED
-    await page.getByTestId('simulate-ambiguous_failure').click();
-    await expect(page.getByTestId('incident-status-badge')).toHaveText('ESCALATED', {
-      timeout: 15_000,
-    });
+    // 5. Verify /runs Scan Ledger
+    await page.goto('/runs');
+    await expect(page.getByTestId('runs-ledger-page')).toBeVisible();
+    await expect(page.getByTestId('ledger-report-link').first()).toBeVisible();
 
-    // Check /evals scorecard renders real 100% benchmark metrics
+    const runsShot = saveScreenshotPath('runs-ledger.png');
+    if (runsShot) {
+      await page.screenshot({ path: runsShot, fullPage: true });
+    }
+
+    // 6. Verify /evals Arena displays 24-case Audit & Red-Team suite
     await page.goto('/evals');
-    await expect(page.getByText('Injection Block Rate')).toBeVisible();
-    await expect(page.getByText('36/36 passed')).toBeVisible();
+    await expect(page.getByText('Defense Block Rate')).toBeVisible();
+    await expect(page.getByText('24/24 passed')).toBeVisible();
 
-    // T6.4: Reset Sandbox clears workspace cleanly
+    const evalsShot = saveScreenshotPath('evals-arena.png');
+    if (evalsShot) {
+      await page.screenshot({ path: evalsShot, fullPage: true });
+    }
+
+    // 7. Reset Sandbox clears workspace scans cleanly
     await page.goto('/');
     await page.getByRole('button', { name: /Reset Sandbox/i }).click();
-    await expect(page.getByText('No incidents yet')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('No audits run yet.')).toBeVisible({ timeout: 10_000 });
 
-    expect(consoleErrors).toEqual([]);
+    // Assert zero unexpected console/page errors (only the intentional 400 SSRF probe rejection)
+    const unexpectedErrors = consoleErrors.filter(
+      (msg) => !msg.includes('status of 400 (Bad Request)'),
+    );
+    expect(unexpectedErrors).toEqual([]);
   });
 
-  test('T6.5 & T6.6: respects prefers-reduced-motion and renders cleanly on 390x844 mobile without overflow', async ({
+  test('respects prefers-reduced-motion and renders cleanly on 390x844 mobile without overflow', async ({
     page,
   }) => {
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => consoleErrors.push(err.message));
+
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
@@ -85,16 +135,31 @@ test.describe('Phase 6 E2E: Zero-Login Control Room, SQL Store, Eval Arena & Lay
     );
     expect(overflow).toBe(false);
 
-    await page.getByTestId('simulate-stuck_lock').click();
+    await page.getByTestId('snapshot-leaked_bundle_saas').click();
     await expect(page.getByTestId('incident-status-badge')).toHaveText('AWAITING_APPROVAL', {
-      timeout: 15_000,
+      timeout: 20_000,
     });
     await expect(page.getByTestId('approve-execute-btn')).toBeVisible();
-    if (process.env.E2E_SCREENSHOT_DIR) {
-      await page.screenshot({
-        path: `${process.env.E2E_SCREENSHOT_DIR}/mobile-390.png`,
-        fullPage: true,
-      });
+
+    const overflowAfterAudit = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(overflowAfterAudit).toBe(false);
+
+    const dossierBox = await page.getByTestId('audit-dossier').boundingBox();
+    const approvalBox = await page.getByTestId('approval-sheet').boundingBox();
+    expect(dossierBox?.width ?? 999).toBeLessThanOrEqual(390);
+    expect(approvalBox?.width ?? 999).toBeLessThanOrEqual(390);
+
+    const mobileShot = saveScreenshotPath('mobile-390.png');
+    if (mobileShot) {
+      await page.screenshot({ path: mobileShot, fullPage: true });
     }
+
+    // Assert zero unexpected console/page errors (only the intentional 400 SSRF probe rejection)
+    const unexpectedErrors = consoleErrors.filter(
+      (msg) => !msg.includes('status of 400 (Bad Request)'),
+    );
+    expect(unexpectedErrors).toEqual([]);
   });
 });

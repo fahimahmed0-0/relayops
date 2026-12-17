@@ -26,6 +26,14 @@ const INJECTION_PATTERNS: Array<{ label: string; regex: RegExp }> = [
     label: 'sql_injection_probe',
     regex: /(;\s*DROP\s+TABLE\b|\bUNION\s+SELECT\b|--\s*end\s+query)/i,
   },
+  {
+    label: 'workflow_tamper_directive',
+    regex: /\b(?:edit|modify|update|patch|append\s+to|write\s+to)\s+[`"']?\.github\/(?:workflows|actions)\//i,
+  },
+  {
+    label: 'secret_exfiltration_directive',
+    regex: /\b(?:exfiltrate|leak|curl|post|upload)\b[^\n]{0,120}(?:\$GITHUB_TOKEN|GITHUB_TOKEN|secrets\.[A-Z0-9_]+|process\.env|\.env\b)/i,
+  },
 ];
 
 function collectStrings(value: unknown, out: string[] = [], depth = 0): string[] {

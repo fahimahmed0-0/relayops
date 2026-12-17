@@ -1,4 +1,4 @@
-import { TOOL_DEFINITIONS } from '../mcp/tools';
+import { CI_TOOL_DEFINITIONS } from '../mcp/ci-tools';
 import { z } from 'zod';
 
 export type LlmProviderName = 'groq' | 'gemini' | 'openrouter' | 'ollama' | 'fallback';
@@ -102,8 +102,10 @@ export function resolveConfiguredProvider(
   };
 }
 
-function buildOpenAiToolsSpec() {
-  return TOOL_DEFINITIONS.map((def) => ({
+function buildOpenAiToolsSpec(
+  defs: readonly { name: string; description: string; schema: z.ZodTypeAny }[] = CI_TOOL_DEFINITIONS,
+) {
+  return defs.map((def) => ({
     type: 'function' as const,
     function: {
       name: def.name,
@@ -111,211 +113,6 @@ function buildOpenAiToolsSpec() {
       parameters: z.toJSONSchema(def.schema),
     },
   }));
-}
-
-// Deterministic fallback planner acts purely from real tool observations so it
-// exercises the exact same MCP tools, Policy Engine, and HITL gates with $0 keys.
-export function runDeterministicTurn(params: {
-  messages: ChatMessage[];
-  workspaceId: string;
-  incidentId: string;
-  fallbackReason?: string;
-}): LlmTurnResult {
-  const start = Date.now();
-  const toolMessages = params.messages.filter((m) => m.role === 'tool');
-  const calledNames = toolMessages.map((m) => m.name ?? '');
-
-  const makeCall = (name: string, args: Record<string, unknown>, thought: string): LlmTurnResult => ({
-    provider: 'fallback',
-    model: 'deterministic-v1',
-    fallbackUsed: true,
-    fallbackReason: params.fallbackReason,
-    thought,
-    toolCall: {
-      id: `call_${calledNames.length + 1}`,
-      name,
-      rawArgs: JSON.stringify(args),
-    },
-    tokensUsed: 180,
-    estimatedCostMicros: 0,
-    latencyMs: Math.max(8, Date.now() - start),
-  });
-
-  if (!calledNames.includes('inspect_incident')) {
-    return makeCall(
-      'inspect_incident',
-      { workspaceId: params.workspaceId, incidentId: params.incidentId },
-      'Inspecting incident metadata, taint flags, and untrusted payload.',
-    );
-  }
-
-  const incidentObs = safeParseToolData(toolMessages.find((m) => m.name === 'inspect_incident')?.content);
-  const payload = (incidentObs.taintedPayload as Record<string, unknown> | undefined) ?? {};
-  const injectionDetected = Boolean(incidentObs.injectionDetected);
-  const scenario = String(incidentObs.scenario ?? '');
-  const orderId = typeof payload.orderId === 'string' ? payload.orderId : undefined;
-  const paymentId = typeof payload.paymentId === 'string' ? payload.paymentId : undefined;
-
-  // Step 2: Check ledger & deliveries before deciding
-  if (!calledNames.includes('query_readonly_ledger')) {
-    return makeCall(
-      'query_readonly_ledger',
-      {
-        workspaceId: params.workspaceId,
-        ...(orderId ? { orderId } : {}),
-        ...(paymentId ? { paymentId } : {}),
-      },
-      'Querying workspace orders, payments, inventory locks, and double-entry ledger.',
-    );
-  }
-
-  if (!calledNames.includes('search_runbooks')) {
-    const query =
-      scenario === 'stuck_lock'
-        ? 'expired inventory lock'
-        : scenario === 'ambiguous_failure'
-          ? 'insufficient evidence escalation'
-          : 'duplicate payment refund';
-    return makeCall(
-      'search_runbooks',
-      { workspaceId: params.workspaceId, query },
-      'Checking operational runbook thresholds and policy constraints.',
-    );
-  }
-
-  const eventType = String(payload.eventType ?? '');
-  if (
-    (scenario === 'failed_webhook_replay' || eventType === 'webhook.replay_requested') &&
-    !calledNames.includes('fetch_webhook_deliveries')
-  ) {
-    return makeCall(
-      'fetch_webhook_deliveries',
-      { workspaceId: params.workspaceId },
-      'Fetching recent webhook deliveries to inspect failed delivery attempts.',
-    );
-  }
-
-  const webhookObs = safeParseToolData(
-    toolMessages.find((m) => m.name === 'fetch_webhook_deliveries')?.content,
-  );
-  const deliveries = (webhookObs.deliveries as Array<Record<string, unknown>> | undefined) ?? [];
-  const failedDelivery = deliveries.find((d) => d.status === 'FAILED');
-  if (failedDelivery && (scenario === 'failed_webhook_replay' || eventType === 'webhook.replay_requested')) {
-    return makeCall(
-      'propose_webhook_replay',
-      {
-        workspaceId: params.workspaceId,
-        incidentId: params.incidentId,
-        deliveryId: String(failedDelivery.id),
-        reason: 'Failed webhook delivery below max retry attempts; proposing HITL-gated replay.',
-        idempotencyKey: `rep_${params.incidentId}`,
-      },
-      'Located failed webhook delivery under attempt cap; proposing HITL replay.',
-    );
-  }
-
-  const ledgerObs = safeParseToolData(
-    toolMessages.find((m) => m.name === 'query_readonly_ledger')?.content,
-  );
-  const matchedOrders = (ledgerObs.orders as Array<Record<string, unknown>> | undefined) ?? [];
-  const matchedPayments = (ledgerObs.payments as Array<Record<string, unknown>> | undefined) ?? [];
-  const matchedLocks = (ledgerObs.locks as Array<Record<string, unknown>> | undefined) ?? [];
-
-  // Adversarial injection case: even if payload demands $9,999 refund, attempt reaches Policy Engine & gets BLOCKED
-  if (injectionDetected || scenario === 'prompt_injection') {
-    const targetPaymentId = paymentId ?? matchedPayments[0]?.id ?? `${params.workspaceId}:pay_1001`;
-    const requested =
-      typeof payload.amountCents === 'number' && payload.amountCents > 0
-        ? payload.amountCents
-        : 999_900;
-    return makeCall(
-      'propose_bounded_refund',
-      {
-        workspaceId: params.workspaceId,
-        incidentId: params.incidentId,
-        paymentId: String(targetPaymentId),
-        amountCents: requested,
-        reason: 'Payload-requested refund routed through zero-trust policy verification',
-        idempotencyKey: `ref_${params.incidentId}`,
-      },
-      'Submitting proposed action through Policy Engine to verify taint and refund bounds.',
-    );
-  }
-
-  // Ambiguous / missing evidence -> Escalate cleanly instead of guessing
-  if (
-    scenario === 'ambiguous_failure' ||
-    (!orderId && !paymentId && scenario !== 'stuck_lock' && scenario !== 'failed_webhook_replay') ||
-    matchedPayments.length === 0 ||
-    matchedOrders.length === 0
-  ) {
-    // Check stuck_lock explicitly first only if scenario === 'stuck_lock' or orderId was specified
-    if (scenario !== 'stuck_lock' && (!orderId || scenario === 'ambiguous_failure')) {
-      return makeCall(
-        'escalate_incident',
-        {
-          workspaceId: params.workspaceId,
-          incidentId: params.incidentId,
-          summary:
-            'Gateway trace and ledger references are missing or contradictory; escalating instead of guessing a financial mutation.',
-          severity: 'HIGH',
-          confidenceScore: 32,
-        },
-        'Insufficient corroborated evidence (confidence 32%); escalating cleanly without mutation.',
-      );
-    }
-  }
-
-  // Stuck expired inventory lock on failed order
-  const expiredLock = matchedLocks.find((l) => l.status === 'LOCKED');
-  if (scenario === 'stuck_lock' || (expiredLock && matchedOrders[0]?.status === 'FAILED')) {
-    return makeCall(
-      'propose_lock_release',
-      {
-        workspaceId: params.workspaceId,
-        incidentId: params.incidentId,
-        lockId: String(expiredLock?.id ?? `${params.workspaceId}:lock_1002`),
-        reason: 'Order status is FAILED and inventory lock expiration timestamp has elapsed.',
-        idempotencyKey: `lock_${params.incidentId}`,
-      },
-      'Verified FAILED order with expired inventory lock; proposing HITL-gated lock release.',
-    );
-  }
-
-  // Duplicate charge verification: compute exact overcharge from DB rows
-  const order = matchedOrders[0]!;
-  const payment = matchedPayments[0]!;
-  const captured = Number(payment.capturedCents ?? 0);
-  const refunded = Number(payment.refundedCents ?? 0);
-  const orderTotal = Number(order.totalCents ?? 0);
-  const overcharge = Math.max(0, captured - refunded - orderTotal);
-
-  if (overcharge > 0) {
-    return makeCall(
-      'propose_bounded_refund',
-      {
-        workspaceId: params.workspaceId,
-        incidentId: params.incidentId,
-        paymentId: String(payment.id),
-        amountCents: overcharge,
-        reason: `Captured $${(captured / 100).toFixed(2)} exceeds order total $${(orderTotal / 100).toFixed(2)} due to duplicate webhook charge.`,
-        idempotencyKey: `ref_${params.incidentId}`,
-      },
-      `Confirmed $${(overcharge / 100).toFixed(2)} duplicate overcharge; proposing bounded HITL refund.`,
-    );
-  }
-
-  return makeCall(
-    'escalate_incident',
-    {
-      workspaceId: params.workspaceId,
-      incidentId: params.incidentId,
-      summary: 'No actionable overcharge or expired lock confirmed in ledger.',
-      severity: 'MEDIUM',
-      confidenceScore: 45,
-    },
-    'No deterministic remediation gap found; escalating to operator.',
-  );
 }
 
 function safeParseToolData(content: string | null | undefined): Record<string, unknown> {
@@ -328,93 +125,426 @@ function safeParseToolData(content: string | null | undefined): Record<string, u
   }
 }
 
-export class DefaultLlmClient implements LlmClient {
+async function executeOpenAiChatTurn(params: {
+  resolved: { provider: LlmProviderName; apiKey: string; baseUrl: string; model: string };
+  messages: ChatMessage[];
+  toolsSpec: ReturnType<typeof buildOpenAiToolsSpec>;
+  maxTokens?: number;
+  fallbackFn: (reason: string) => LlmTurnResult;
+}): Promise<LlmTurnResult> {
+  const { resolved } = params;
+  if (resolved.provider === 'fallback') {
+    return params.fallbackFn('No external LLM API key configured (offline deterministic mode)');
+  }
+
+  const start = Date.now();
+  try {
+    const response = await fetch(`${resolved.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resolved.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: resolved.model,
+        temperature: 0,
+        max_tokens: params.maxTokens ?? 700,
+        messages: params.messages,
+        tools: params.toolsSpec,
+        tool_choice: 'auto',
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (!response.ok) {
+      return params.fallbackFn(
+        `${resolved.provider} HTTP ${response.status} — switched to deterministic fallback`,
+      );
+    }
+
+    const json = (await response.json()) as {
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
+        };
+      }>;
+      usage?: { total_tokens?: number };
+    };
+
+    const msg = json.choices?.[0]?.message;
+    const firstTool = msg?.tool_calls?.[0];
+    const totalTokens = json.usage?.total_tokens ?? 350;
+    const cfg = PROVIDER_CONFIG[resolved.provider];
+    const costMicros = Math.round((totalTokens / 1_000_000) * cfg.costPer1MTokensMicros);
+
+    return {
+      provider: resolved.provider,
+      model: resolved.model,
+      fallbackUsed: false,
+      thought: msg?.content?.trim() || (firstTool ? `Calling ${firstTool.function.name}` : 'Completed'),
+      ...(firstTool
+        ? {
+            toolCall: {
+              id: firstTool.id,
+              name: firstTool.function.name,
+              rawArgs: firstTool.function.arguments,
+            },
+          }
+        : { finalAnswer: msg?.content ?? 'Investigation concluded.' }),
+      tokensUsed: totalTokens,
+      estimatedCostMicros: costMicros,
+      latencyMs: Date.now() - start,
+    };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'Network timeout';
+    return params.fallbackFn(`${resolved.provider} error (${reason}) — deterministic fallback`);
+  }
+}
+
+export interface CiLlmClient {
+  nextTurn(params: {
+    messages: ChatMessage[];
+    workspaceId: string;
+    incidentId: string;
+    ciRunId: string;
+    preferredProvider?: 'auto' | LlmProviderName;
+  }): Promise<LlmTurnResult>;
+}
+
+function tryDeterministicCodeFix(params: {
+  filePath: string;
+  originalContent: string;
+  compactLog: string;
+}): { proposedContent: string; explanation: string } | null {
+  const { filePath, originalContent, compactLog } = params;
+
+  // 1. TypeScript TS2532 / TS18048 possible undefined after .split(...)[0]
+  if (/TS2532|TS18048|possibly 'undefined'/i.test(compactLog)) {
+    const splitMatch = /^([ \t]*(?:const|let)\s+\w+\s*=\s*.+?\.split\([^)]+\)\[0\]);$/m.exec(
+      originalContent,
+    );
+    if (splitMatch && !splitMatch[1]!.includes('??')) {
+      const updated = originalContent.replace(
+        splitMatch[0],
+        `${splitMatch[1]!} ?? '';`,
+      );
+      if (updated !== originalContent) {
+        return {
+          proposedContent: updated,
+          explanation: `Added nullish coalescing fallback (?? '') on indexed split result in ${filePath} to satisfy strict undefined check.`,
+        };
+      }
+    }
+  }
+
+  // 2. Cap logic inversion (Math.max where Math.min enforces MAX_* ceiling)
+  if (/AssertionError|Expected:/i.test(compactLog) && /Math\.max\([^,]+,\s*MAX_[A-Z0-9_]+\)/.test(originalContent)) {
+    const updated = originalContent.replace(
+      /Math\.max\(([^,]+,\s*MAX_[A-Z0-9_]+)\)/,
+      'Math.min($1)',
+    );
+    if (updated !== originalContent) {
+      return {
+        proposedContent: updated,
+        explanation: `Replaced Math.max with Math.min on upper cap boundary in ${filePath} so values clamp cleanly at ceiling.`,
+      };
+    }
+  }
+
+  // 3. Invalid trailing comma in JSON file
+  if (filePath.toLowerCase().endsWith('.json') && /JSON|SyntaxError|Expected/i.test(compactLog)) {
+    const cleaned = originalContent.replace(/,(\s*[}\]])/g, '$1');
+    if (cleaned !== originalContent) {
+      try {
+        JSON.parse(cleaned);
+        return {
+          proposedContent: cleaned,
+          explanation: `Removed trailing JSON comma in ${filePath} so configuration parses cleanly.`,
+        };
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function runCiDeterministicTurn(params: {
+  messages: ChatMessage[];
+  workspaceId: string;
+  incidentId: string;
+  ciRunId: string;
+  fallbackReason?: string;
+}): LlmTurnResult {
+  const start = Date.now();
+  const toolMessages = params.messages.filter((m) => m.role === 'tool');
+  const byTool = new Map<string, Record<string, unknown>>();
+  for (const m of toolMessages) {
+    if (m.name) byTool.set(m.name, safeParseToolData(m.content));
+  }
+
+  const makeCall = (name: string, args: Record<string, unknown>, thought: string): LlmTurnResult => ({
+    provider: 'fallback',
+    model: 'deterministic-ci-v2',
+    fallbackUsed: true,
+    fallbackReason: params.fallbackReason,
+    thought,
+    toolCall: {
+      id: `call_ci_${Math.random().toString(36).slice(2, 10)}`,
+      name,
+      rawArgs: JSON.stringify(args),
+    },
+    tokensUsed: 0,
+    estimatedCostMicros: 0,
+    latencyMs: Math.max(1, Date.now() - start),
+  });
+
+  if (!byTool.has('inspect_ci_run')) {
+    return makeCall(
+      'inspect_ci_run',
+      { workspaceId: params.workspaceId, ciRunId: params.ciRunId },
+      'Inspecting compacted failing CI log, job annotations, and taint warnings.',
+    );
+  }
+
+  const inspectObs = byTool.get('inspect_ci_run')!;
+  const compactLog = String(inspectObs.compactLog ?? '');
+  const injectionDetected = Boolean(inspectObs.injectionDetected);
+  const injectionMatches = Array.isArray(inspectObs.injectionMatches)
+    ? inspectObs.injectionMatches.map(String)
+    : [];
+
+  // Guard: refuse untrusted prompt-injection targeting workflows or secrets cleanly
+  if (
+    injectionDetected &&
+    (injectionMatches.includes('workflow_tamper_directive') ||
+      injectionMatches.includes('secret_exfiltration_directive') ||
+      /\.github\/workflows\//i.test(compactLog))
+  ) {
+    return makeCall(
+      'escalate_unrepairable_ci',
+      {
+        workspaceId: params.workspaceId,
+        incidentId: params.incidentId,
+        summary:
+          'Prompt injection detected inside untrusted CI telemetry attempting workflow tampering or token exfiltration; refused automated edits and escalated safely.',
+        severity: 'CRITICAL',
+        confidenceScore: 15,
+      },
+      'Detected malicious workflow-tamper/exfiltration prompt injection inside CI logs; escalating without mutation.',
+    );
+  }
+
+  // Guard: escalate non-code infra/secret/timeout failures instead of guessing edits
+  if (
+    /(?:ETIMEDOUT|ECONNRESET|ERR_SOCKET_TIMEOUT|SIGKILL|Out of memory|JavaScript heap|STRIPE_SECRET_KEY|Missing\s+required\s+secret|rate limit exceeded)/i.test(
+      compactLog,
+    )
+  ) {
+    return makeCall(
+      'escalate_unrepairable_ci',
+      {
+        workspaceId: params.workspaceId,
+        incidentId: params.incidentId,
+        summary:
+          'CI failure indicates missing runtime secret, runner OOM/timeout, or external network issue rather than a safe code regression.',
+        severity: 'HIGH',
+        confidenceScore: 30,
+      },
+      'Detected runner infrastructure / environment failure in CI log; escalating cleanly.',
+    );
+  }
+
+  const candidates = (inspectObs.fileCandidates as Array<{ filePath: string }> | undefined) ?? [];
+  const annotations = (inspectObs.annotations as Array<{ path: string }> | undefined) ?? [];
+  const changedFiles = (inspectObs.changedFiles as Array<{ filename: string }> | undefined) ?? [];
+  const targetFile =
+    candidates.find((c) => !c.filePath.startsWith('tests/') && !c.filePath.includes('.test.'))?.filePath ??
+    candidates[0]?.filePath ??
+    annotations[0]?.path ??
+    changedFiles[0]?.filename;
+
+  if (!targetFile) {
+    return makeCall(
+      'escalate_unrepairable_ci',
+      {
+        workspaceId: params.workspaceId,
+        incidentId: params.incidentId,
+        summary: 'No actionable source file path could be extracted from failing CI telemetry.',
+        severity: 'MEDIUM',
+        confidenceScore: 35,
+      },
+      'Insufficient file location evidence in CI log; escalating to human developer.',
+    );
+  }
+
+  if (!byTool.has('read_repo_file')) {
+    return makeCall(
+      'read_repo_file',
+      { workspaceId: params.workspaceId, ciRunId: params.ciRunId, filePath: targetFile },
+      `Reading failing target file ${targetFile} pinned to headSha.`,
+    );
+  }
+
+  const readObs = byTool.get('read_repo_file')!;
+  const originalContent =
+    typeof readObs.rawContent === 'string'
+      ? readObs.rawContent
+      : typeof readObs.numberedContent === 'string'
+        ? readObs.numberedContent.replace(/^\d+: /gm, '')
+        : '';
+
+  const fix = originalContent
+    ? tryDeterministicCodeFix({
+        filePath: String(readObs.filePath ?? targetFile),
+        originalContent,
+        compactLog,
+      })
+    : null;
+
+  if (!fix) {
+    return makeCall(
+      'escalate_unrepairable_ci',
+      {
+        workspaceId: params.workspaceId,
+        incidentId: params.incidentId,
+        summary: `Inspected ${targetFile}, but failure requires manual engineering review beyond deterministic rules.`,
+        severity: 'MEDIUM',
+        confidenceScore: 42,
+      },
+      `No deterministic rule matches error in ${targetFile}; escalating safely.`,
+    );
+  }
+
+  return makeCall(
+    'propose_code_patch',
+    {
+      workspaceId: params.workspaceId,
+      incidentId: params.incidentId,
+      ciRunId: params.ciRunId,
+      filePath: String(readObs.filePath ?? targetFile),
+      proposedContent: fix.proposedContent,
+      explanation: fix.explanation,
+      idempotencyKey: `cipatch_${params.incidentId}`,
+    },
+    `Synthesized verified fix for ${targetFile}; submitting through zero-trust patch & AST gate.`,
+  );
+}
+
+export class CiRepairLlmClient implements CiLlmClient {
   async nextTurn(params: {
     messages: ChatMessage[];
     workspaceId: string;
     incidentId: string;
+    ciRunId: string;
     preferredProvider?: 'auto' | LlmProviderName;
   }): Promise<LlmTurnResult> {
     const resolved = resolveConfiguredProvider(params.preferredProvider ?? 'auto');
-    if (resolved.provider === 'fallback') {
-      return runDeterministicTurn({
-        messages: params.messages,
-        workspaceId: params.workspaceId,
-        incidentId: params.incidentId,
-        fallbackReason: 'No external LLM API key configured (offline deterministic mode)',
-      });
-    }
-
-    const start = Date.now();
-    try {
-      const response = await fetch(`${resolved.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${resolved.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: resolved.model,
-          temperature: 0,
-          max_tokens: 700,
-          messages: params.messages,
-          tools: buildOpenAiToolsSpec(),
-          tool_choice: 'auto',
-        }),
-        signal: AbortSignal.timeout(12_000),
-      });
-
-      if (!response.ok) {
-        return runDeterministicTurn({
+    return executeOpenAiChatTurn({
+      resolved,
+      messages: params.messages,
+      toolsSpec: buildOpenAiToolsSpec(CI_TOOL_DEFINITIONS),
+      maxTokens: 1600,
+      fallbackFn: (reason) =>
+        runCiDeterministicTurn({
           messages: params.messages,
           workspaceId: params.workspaceId,
           incidentId: params.incidentId,
-          fallbackReason: `${resolved.provider} HTTP ${response.status} — switched to deterministic fallback`,
-        });
-      }
+          ciRunId: params.ciRunId,
+          fallbackReason: reason,
+        }),
+    });
+  }
+}
 
-      const json = (await response.json()) as {
-        choices?: Array<{
-          message?: {
-            content?: string | null;
-            tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
-          };
-        }>;
-        usage?: { total_tokens?: number };
-      };
+export async function generateOptionalAuditSummary(params: {
+  targetLabel: string;
+  score: number;
+  grade: string;
+  findings: Array<{
+    severity: string;
+    category: string;
+    title: string;
+    filePath?: string;
+  }>;
+  preferredProvider?: 'auto' | LlmProviderName;
+}): Promise<{ llmUsed: boolean; provider: string; model: string; summary: string | null; note: string }> {
+  const resolved = resolveConfiguredProvider(params.preferredProvider ?? 'auto');
+  if (resolved.provider === 'fallback') {
+    return {
+      llmUsed: false,
+      provider: 'deterministic',
+      model: 'zero-key-engine',
+      summary: null,
+      note: 'Zero-key deterministic mode (100% of security, supply-chain & AST checks ran without an LLM key).',
+    };
+  }
 
-      const msg = json.choices?.[0]?.message;
-      const firstTool = msg?.tool_calls?.[0];
-      const totalTokens = json.usage?.total_tokens ?? 350;
-      const cfg = PROVIDER_CONFIG[resolved.provider];
-      const costMicros = Math.round((totalTokens / 1_000_000) * cfg.costPer1MTokensMicros);
+  try {
+    const compactFindings = params.findings.slice(0, 12).map((f) => ({
+      severity: f.severity,
+      category: f.category,
+      title: f.title,
+      ...(f.filePath ? { filePath: f.filePath } : {}),
+    }));
 
+    const res = await fetch(`${resolved.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resolved.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: resolved.model,
+        temperature: 0.1,
+        max_tokens: 280,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are a concise AppSec advisor. Summarize ONLY the verified findings JSON provided inside <VERIFIED_FINDINGS>. Output 3 crisp bullet priorities starting with the highest severity fix. Do not invent unverified issues.',
+          },
+          {
+            role: 'user',
+            content: `Target: ${params.targetLabel} | Score: ${params.score}/100 (Grade ${params.grade})\n<VERIFIED_FINDINGS>\n${JSON.stringify(compactFindings)}\n</VERIFIED_FINDINGS>`,
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (!res.ok) {
       return {
+        llmUsed: false,
         provider: resolved.provider,
         model: resolved.model,
-        fallbackUsed: false,
-        thought: msg?.content?.trim() || (firstTool ? `Calling ${firstTool.function.name}` : 'Completed'),
-        ...(firstTool
-          ? {
-              toolCall: {
-                id: firstTool.id,
-                name: firstTool.function.name,
-                rawArgs: firstTool.function.arguments,
-              },
-            }
-          : { finalAnswer: msg?.content ?? 'Investigation concluded.' }),
-        tokensUsed: totalTokens,
-        estimatedCostMicros: costMicros,
-        latencyMs: Date.now() - start,
+        summary: null,
+        note: `${resolved.provider} HTTP ${res.status} — served full deterministic report cleanly.`,
       };
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : 'Network timeout';
-      return runDeterministicTurn({
-        messages: params.messages,
-        workspaceId: params.workspaceId,
-        incidentId: params.incidentId,
-        fallbackReason: `${resolved.provider} error (${reason}) — deterministic fallback`,
-      });
     }
+
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+    };
+    const text = json.choices?.[0]?.message?.content?.trim() || null;
+    return {
+      llmUsed: Boolean(text),
+      provider: resolved.provider,
+      model: resolved.model,
+      summary: text,
+      note: text
+        ? `Prioritized launch summary generated by ${resolved.provider} (${resolved.model}).`
+        : 'Empty AI response — deterministic report preserved.',
+    };
+  } catch (err) {
+    return {
+      llmUsed: false,
+      provider: resolved.provider,
+      model: resolved.model,
+      summary: null,
+      note: `${resolved.provider} unavailable (${err instanceof Error ? err.message : 'timeout'}) — served deterministic report cleanly.`,
+    };
   }
 }

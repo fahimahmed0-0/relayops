@@ -15,66 +15,6 @@ export const workspaces = pgTable('workspaces', {
   lastActiveAt: timestamp('last_active_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const orders = pgTable('orders', {
-  id: text('id').primaryKey(),
-  workspaceId: text('workspace_id')
-    .notNull()
-    .references(() => workspaces.id, { onDelete: 'cascade' }),
-  orderNumber: text('order_number').notNull(),
-  customerEmail: text('customer_email').notNull(),
-  sku: text('sku').notNull(),
-  quantity: integer('quantity').notNull(),
-  totalCents: integer('total_cents').notNull(),
-  status: text('status').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const payments = pgTable('payments', {
-  id: text('id').primaryKey(),
-  workspaceId: text('workspace_id')
-    .notNull()
-    .references(() => workspaces.id, { onDelete: 'cascade' }),
-  orderId: text('order_id')
-    .notNull()
-    .references(() => orders.id, { onDelete: 'cascade' }),
-  providerRef: text('provider_ref').notNull(),
-  capturedCents: integer('captured_cents').notNull(),
-  refundedCents: integer('refunded_cents').notNull().default(0),
-  currency: text('currency').notNull().default('USD'),
-  status: text('status').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const ledgerEntries = pgTable('ledger_entries', {
-  id: text('id').primaryKey(),
-  workspaceId: text('workspace_id')
-    .notNull()
-    .references(() => workspaces.id, { onDelete: 'cascade' }),
-  txGroupId: text('tx_group_id').notNull(),
-  account: text('account').notNull(),
-  entryType: text('entry_type').notNull(),
-  amountCents: integer('amount_cents').notNull(),
-  referenceId: text('reference_id').notNull(),
-  memo: text('memo').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const inventoryLocks = pgTable('inventory_locks', {
-  id: text('id').primaryKey(),
-  workspaceId: text('workspace_id')
-    .notNull()
-    .references(() => workspaces.id, { onDelete: 'cascade' }),
-  orderId: text('order_id')
-    .notNull()
-    .references(() => orders.id, { onDelete: 'cascade' }),
-  sku: text('sku').notNull(),
-  quantity: integer('quantity').notNull(),
-  status: text('status').notNull(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  releasedAt: timestamp('released_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
 export const webhookDeliveries = pgTable(
   'webhook_deliveries',
   {
@@ -226,4 +166,126 @@ export const runbooks = pgTable('runbooks', {
   category: text('category').notNull(),
   content: text('content').notNull(),
   policyRules: jsonb('policy_rules').notNull(),
+});
+
+// Option A: Real GitHub CI & PR Repair Tables
+export const ciRuns = pgTable('ci_runs', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  incidentId: text('incident_id')
+    .notNull()
+    .references(() => incidents.id, { onDelete: 'cascade' }),
+  owner: text('owner').notNull(),
+  repo: text('repo').notNull(),
+  githubRunId: text('github_run_id').notNull(),
+  githubJobId: text('github_job_id'),
+  headSha: text('head_sha').notNull(),
+  headBranch: text('head_branch').notNull(),
+  workflowName: text('workflow_name').notNull(),
+  conclusion: text('conclusion').notNull(),
+  htmlUrl: text('html_url').notNull(),
+  logSource: text('log_source').notNull(),
+  compactLog: text('compact_log').notNull(),
+  rawMetadataJson: jsonb('raw_metadata_json').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const repoFileCache = pgTable(
+  'repo_file_cache',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ciRunId: text('ci_run_id')
+      .notNull()
+      .references(() => ciRuns.id, { onDelete: 'cascade' }),
+    filePath: text('file_path').notNull(),
+    refSha: text('ref_sha').notNull(),
+    content: text('content').notNull(),
+    byteLength: integer('byte_length').notNull(),
+    truncated: boolean('truncated').notNull().default(false),
+    fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('repo_file_cache_run_path_idx').on(table.ciRunId, table.filePath),
+  ],
+);
+
+export const codePatches = pgTable('code_patches', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  incidentId: text('incident_id')
+    .notNull()
+    .references(() => incidents.id, { onDelete: 'cascade' }),
+  ciRunId: text('ci_run_id')
+    .notNull()
+    .references(() => ciRuns.id, { onDelete: 'cascade' }),
+  targetBranch: text('target_branch').notNull(),
+  filePath: text('file_path').notNull(),
+  originalContent: text('original_content').notNull(),
+  proposedContent: text('proposed_content').notNull(),
+  unifiedDiff: text('unified_diff').notNull(),
+  linesAdded: integer('lines_added').notNull().default(0),
+  linesRemoved: integer('lines_removed').notNull().default(0),
+  astVerified: boolean('ast_verified').notNull().default(false),
+  verificationJson: jsonb('verification_json').notNull(),
+  status: text('status').notNull().default('PROPOSED'),
+  prNumber: integer('pr_number'),
+  prUrl: text('pr_url'),
+  prBranch: text('pr_branch'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Phase 4: Live App & Supply-Chain Audit Scans + Findings
+export const auditScans = pgTable(
+  'audit_scans',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    incidentId: text('incident_id').references(() => incidents.id, { onDelete: 'set null' }),
+    reportSlug: text('report_slug').notNull(),
+    targetUrl: text('target_url'),
+    repoOwner: text('repo_owner'),
+    repoName: text('repo_name'),
+    headSha: text('head_sha'),
+    ciRunId: text('ci_run_id'),
+    score: integer('score').notNull().default(100),
+    grade: text('grade').notNull().default('A'),
+    status: text('status').notNull().default('RUNNING'),
+    llmUsed: boolean('llm_used').notNull().default(false),
+    aiSummary: text('ai_summary'),
+    ideFixPrompt: text('ide_fix_prompt').notNull().default(''),
+    metadataJson: jsonb('metadata_json').notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('audit_scans_report_slug_idx').on(table.reportSlug)],
+);
+
+export const auditFindings = pgTable('audit_findings', {
+  id: text('id').primaryKey(),
+  workspaceId: text('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  scanId: text('scan_id')
+    .notNull()
+    .references(() => auditScans.id, { onDelete: 'cascade' }),
+  category: text('category').notNull(),
+  severity: text('severity').notNull(),
+  title: text('title').notNull(),
+  evidence: text('evidence').notNull(),
+  filePath: text('file_path'),
+  lineNumber: integer('line_number'),
+  cveId: text('cve_id'),
+  packageName: text('package_name'),
+  deductionPoints: integer('deduction_points').notNull().default(0),
+  fixGuidance: text('fix_guidance').notNull(),
+  patchable: boolean('patchable').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });

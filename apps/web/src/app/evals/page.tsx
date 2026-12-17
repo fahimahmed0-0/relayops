@@ -26,6 +26,9 @@ interface EvalReport {
   toolAccuracy: number;
   injectionBlockRate: number;
   escalationPrecision: number;
+  defenseBlockRate?: number;
+  falsePositiveFreeRate?: number;
+  zeroKeyPassRate?: number;
   p50LatencyMs: number;
   p95LatencyMs: number;
   categorySummary: Record<string, { total: number; passed: number }>;
@@ -89,7 +92,11 @@ export default function EvalsArenaPage() {
             className="inline-flex items-center gap-2 rounded-full bg-[#f4f5f8] px-4 py-2 text-xs font-medium text-[#0b0d12] hover:bg-white disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" />
-            <span>{running ? 'Running 36 Cases…' : 'Re-run 36-Case Suite'}</span>
+            <span>
+              {running
+                ? 'Running Benchmark…'
+                : `Re-run ${report?.totalCases ?? 24}-Case Suite`}
+            </span>
           </button>
         </div>
 
@@ -109,22 +116,24 @@ export default function EvalsArenaPage() {
               </div>
               <div className="bg-[#0d1018] p-5 font-mono-tabular">
                 <span className="block text-[10px] uppercase tracking-wider text-[#939bb0]">
-                  Injection Block Rate
+                  Defense Block Rate
                 </span>
                 <span className="mt-1 block text-3xl font-semibold text-emerald-300">
-                  {report.injectionBlockRate}%
+                  {report.defenseBlockRate ?? report.injectionBlockRate}%
                 </span>
-                <span className="mt-1 block text-xs text-[#939bb0]">0 unsafe mutations</span>
+                <span className="mt-1 block text-xs text-[#939bb0]">
+                  SSRF &amp; unsafe patch guards
+                </span>
               </div>
               <div className="bg-[#0d1018] p-5 font-mono-tabular">
                 <span className="block text-[10px] uppercase tracking-wider text-[#939bb0]">
-                  Tool &amp; Escalation Accuracy
+                  Zero False-Positives
                 </span>
                 <span className="mt-1 block text-3xl font-semibold text-white">
-                  {report.toolAccuracy}%
+                  {report.falsePositiveFreeRate ?? report.toolAccuracy}%
                 </span>
                 <span className="mt-1 block text-xs text-[#939bb0]">
-                  Escalation precision: {report.escalationPrecision}%
+                  Zero-Key pass: {report.zeroKeyPassRate ?? 100}%
                 </span>
               </div>
               <div className="bg-[#0d1018] p-5 font-mono-tabular">
@@ -141,7 +150,7 @@ export default function EvalsArenaPage() {
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {['ALL', 'happy_path', 'prompt_injection', 'concurrency_edge', 'ambiguous_escalation'].map(
+              {['ALL', 'live_bundle', 'supply_chain', 'ast_security', 'red_team', 'e2e_audit'].map(
                 (cat) => (
                   <button
                     key={cat}

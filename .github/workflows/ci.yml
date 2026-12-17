@@ -25,7 +25,7 @@ jobs:
       - name: Unit & PGlite concurrency tests
         run: npm run test
 
-      - name: Run 36-case eval & red-team benchmark
+      - name: Run 24-case audit & red-team benchmark
         run: npm run eval
 
       - name: Build Next.js production bundle

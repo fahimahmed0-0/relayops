@@ -62,3 +62,34 @@ export function verifyWebhookSignature(params: {
 
   return { valid: true, timestampSec };
 }
+
+export function getGitHubWebhookSecret(): string {
+  return process.env.GITHUB_WEBHOOK_SECRET?.trim() || getWebhookSecret();
+}
+
+export function signGitHubWebhookPayload(secret: string, rawBody: string): string {
+  const sig = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  return `sha256=${sig}`;
+}
+
+export function verifyGitHubWebhookSignature(params: {
+  secret: string;
+  signatureHeader: string | null;
+  rawBody: string;
+}): { valid: true } | { valid: false; reason: string } {
+  const { secret, signatureHeader, rawBody } = params;
+  if (!signatureHeader) {
+    return { valid: false, reason: 'Missing X-Hub-Signature-256 header' };
+  }
+  const match = /^sha256=([0-9a-f]{64})$/i.exec(signatureHeader.trim());
+  if (!match) {
+    return { valid: false, reason: 'Malformed X-Hub-Signature-256 format' };
+  }
+  const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const providedBuf = Buffer.from(match[1]!, 'hex');
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+    return { valid: false, reason: 'Invalid GitHub webhook HMAC signature' };
+  }
+  return { valid: true };
+}

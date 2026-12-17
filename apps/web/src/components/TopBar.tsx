@@ -15,8 +15,8 @@ interface TopBarProps {
 }
 
 const NAV_ITEMS = [
-  { href: '/', index: '01', label: 'Control Room' },
-  { href: '/store', index: '02', label: 'SQL Store' },
+  { href: '/', index: '01', label: 'Audit Room' },
+  { href: '/runs', index: '02', label: 'Scan Ledger' },
   { href: '/evals', index: '03', label: 'Eval Arena' },
 ];
 

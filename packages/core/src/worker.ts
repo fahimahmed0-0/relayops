@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { getDb, type RelayDb } from './db/client';
-import { runIncidentInvestigation } from './agent/runner';
+import { runCiRepairInvestigation } from './agent/ci-runner';
 
 export async function claimAndProcessNextIncident(
   db: RelayDb,
@@ -36,7 +36,7 @@ export async function claimAndProcessNextIncident(
 
   if (!claimed) return { claimed: false };
 
-  const result = await runIncidentInvestigation(db, {
+  const result = await runCiRepairInvestigation(db, {
     workspaceId: claimed.workspace_id,
     incidentId: claimed.id,
   });

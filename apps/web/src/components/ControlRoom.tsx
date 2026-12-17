@@ -9,13 +9,18 @@ import {
   ChevronRight,
   Clock,
   Cpu,
+  Download,
+  ExternalLink,
+  GitPullRequest,
   ShieldAlert,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
 import { ensureGsap, Flip, prefersReducedMotion, scrambleTelemetry } from '@/lib/gsap';
+import { AuditRail, type AuditSnapshotKey } from './AuditRail';
+import { CopyPromptButton } from './CopyPromptButton';
+import { DiffLines } from './DiffLines';
 import { TopBar } from './TopBar';
-import { SimulateRail, type ScenarioSpec } from './SimulateRail';
 
 interface IncidentRow {
   id: string;
@@ -38,8 +43,6 @@ interface AgentRunRow {
   incidentId: string;
   modelProvider: string;
   modelName: string;
-  totalTokens: number;
-  estimatedCostMicros: number;
   durationMs: number;
   status: string;
 }
@@ -74,11 +77,58 @@ interface ApprovalRow {
     recordId: string;
     before: Record<string, unknown>;
     after: Record<string, unknown>;
-    ledgerDeltaCents: number;
   };
   status: string;
   decidedBy: string | null;
   decisionReason: string | null;
+}
+
+interface ScanRow {
+  id: string;
+  incidentId: string | null;
+  reportSlug: string;
+  targetUrl: string | null;
+  repoOwner: string | null;
+  repoName: string | null;
+  headSha: string | null;
+  score: number;
+  grade: string;
+  status: string;
+  llmUsed: boolean;
+  aiSummary: string | null;
+  ideFixPrompt: string;
+  metadataJson: Record<string, unknown>;
+  createdAt: string;
+}
+
+interface FindingRow {
+  id: string;
+  scanId: string;
+  category: string;
+  severity: string;
+  title: string;
+  evidence: string;
+  filePath: string | null;
+  lineNumber: number | null;
+  cveId: string | null;
+  packageName: string | null;
+  deductionPoints: number;
+  fixGuidance: string;
+  patchable: boolean;
+}
+
+interface PatchRow {
+  id: string;
+  incidentId: string;
+  filePath: string;
+  unifiedDiff: string;
+  linesAdded: number;
+  linesRemoved: number;
+  astVerified: boolean;
+  status: string;
+  prNumber: number | null;
+  prUrl: string | null;
+  prBranch: string | null;
 }
 
 interface ControlRoomPayload {
@@ -90,217 +140,261 @@ interface ControlRoomPayload {
   runs: AgentRunRow[];
   steps: TraceStepRow[];
   approvals: ApprovalRow[];
+  scans: ScanRow[];
+  findings: FindingRow[];
+  patches: PatchRow[];
 }
 
-const STATUS_STYLE: Record<string, string> = {
-  OPEN: 'border-white/20 bg-white/[0.06] text-white',
-  TRIAGING: 'border-[#4f7cff]/50 bg-[#4f7cff]/15 text-[#9fb8ff]',
-  AWAITING_APPROVAL: 'border-amber-400/45 bg-amber-400/12 text-amber-300',
-  EXECUTING: 'border-[#4f7cff]/50 bg-[#4f7cff]/15 text-[#9fb8ff]',
-  VERIFIED: 'border-emerald-400/45 bg-emerald-500/12 text-emerald-300',
-  BLOCKED: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
-  ROLLED_BACK: 'border-rose-500/45 bg-rose-500/15 text-rose-300',
-  ESCALATED: 'border-amber-300/40 bg-amber-300/10 text-amber-200',
-  REJECTED: 'border-white/25 bg-white/[0.06] text-[#939bb0]',
-};
+function statusBadgeStyle(status: string): string {
+  switch (status) {
+    case 'VERIFIED':
+      return 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300';
+    case 'AWAITING_APPROVAL':
+      return 'border-amber-500/40 bg-amber-500/15 text-amber-300';
+    case 'BLOCKED':
+    case 'ROLLED_BACK':
+    case 'REJECTED':
+      return 'border-rose-500/40 bg-rose-500/15 text-rose-300';
+    case 'ESCALATED':
+      return 'border-orange-500/40 bg-orange-500/15 text-orange-300';
+    default:
+      return 'border-[#4f7cff]/45 bg-[#4f7cff]/15 text-[#b9c8ff]';
+  }
+}
 
-function formatDollars(cents: unknown): string {
-  if (typeof cents !== 'number') return String(cents);
-  return `$${(cents / 100).toFixed(2)}`;
+function severityPillClass(sev: string): string {
+  switch (sev) {
+    case 'CRITICAL':
+      return 'bg-rose-600 text-white';
+    case 'HIGH':
+      return 'bg-amber-600 text-white';
+    case 'MEDIUM':
+      return 'bg-[#4f7cff] text-white';
+    default:
+      return 'bg-[#0b0d12]/10 text-[#0b0d12]';
+  }
+}
+
+function gradeAccentClass(grade: string): string {
+  if (grade === 'A' || grade === 'B') return 'text-emerald-700 border-emerald-600/30 bg-emerald-500/10';
+  if (grade === 'C') return 'text-amber-700 border-amber-600/30 bg-amber-500/10';
+  return 'text-rose-700 border-rose-600/30 bg-rose-500/10';
 }
 
 export function ControlRoom() {
   const [data, setData] = useState<ControlRoomPayload | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [filterStatus, setFilterStatus] = useState<string>('ALL');
-  const [selectedProvider, setSelectedProvider] = useState<string>('auto');
-  const [runningScenario, setRunningScenario] = useState<string | null>(null);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [liveSteps, setLiveSteps] = useState<TraceStepRow[]>([]);
-  const [expandedStepIds, setExpandedStepIds] = useState<Record<string, boolean>>({});
-  const [editedAmountDollars, setEditedAmountDollars] = useState<string>('');
+  const [streamingId, setStreamingId] = useState<string | null>(null);
+  const [runningAudit, setRunningAudit] = useState(false);
+  const [runningSnapshot, setRunningSnapshot] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [provider, setProvider] = useState('auto');
   const [deciding, setDeciding] = useState(false);
+  const [githubPat, setGithubPat] = useState('');
   const [resetting, setResetting] = useState(false);
-  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
+  const [showPromptPreview, setShowPromptPreview] = useState(false);
+  const [decisionNote, setDecisionNote] = useState<string | null>(null);
 
-  const queueRef = useRef<HTMLDivElement | null>(null);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
   const flipStateRef = useRef<Flip.FlipState | null>(null);
   const statusBadgeRef = useRef<HTMLSpanElement | null>(null);
-  const spineRef = useRef<SVGLineElement | null>(null);
-  const traceContainerRef = useRef<HTMLDivElement | null>(null);
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const prevStatusRef = useRef<string | null>(null);
+  const traceSpineRef = useRef<HTMLDivElement | null>(null);
 
-  const fetchState = useCallback(async (focusIncidentId?: string) => {
+  const loadWorkspace = useCallback(async () => {
     const res = await fetch('/api/incidents', { cache: 'no-store' });
-    if (!res.ok) return;
+    if (!res.ok) return null;
     const json = (await res.json()) as ControlRoomPayload;
-    if (queueRef.current && !prefersReducedMotion()) {
+    if (listContainerRef.current && !prefersReducedMotion()) {
       ensureGsap();
-      flipStateRef.current = Flip.getState(queueRef.current.querySelectorAll('[data-flip-id]'));
+      flipStateRef.current = Flip.getState(
+        listContainerRef.current.querySelectorAll('[data-flip-card]'),
+      );
     }
     setData(json);
-    setSelectedId((prev) => {
-      if (focusIncidentId) return focusIncidentId;
-      if (prev && json.incidents.some((i) => i.id === prev)) return prev;
+    setSelectedIncidentId((prev) => {
+      if (prev && json.incidents.some((inc) => inc.id === prev)) return prev;
       return json.incidents[0]?.id ?? null;
     });
+    return json;
   }, []);
 
   useEffect(() => {
-    void fetchState();
-    return () => {
-      eventSourceRef.current?.close();
-    };
-  }, [fetchState]);
+    void loadWorkspace();
+  }, [loadWorkspace]);
 
   useLayoutEffect(() => {
-    if (flipStateRef.current && !prefersReducedMotion()) {
-      Flip.from(flipStateRef.current, {
-        duration: 0.4,
-        ease: 'power3.out',
-        absolute: false,
-      });
-      flipStateRef.current = null;
-    }
-  }, [data?.incidents, filterStatus]);
+    if (!flipStateRef.current || prefersReducedMotion()) return;
+    const st = flipStateRef.current;
+    flipStateRef.current = null;
+    Flip.from(st, { duration: 0.35, ease: 'power3.out', absolute: false });
+  }, [data?.incidents]);
 
-  const activeIncident = useMemo(
-    () => data?.incidents.find((i) => i.id === selectedId) ?? data?.incidents[0] ?? null,
-    [data?.incidents, selectedId],
+  const selectedIncident = useMemo(
+    () => data?.incidents.find((i) => i.id === selectedIncidentId) ?? data?.incidents[0] ?? null,
+    [data?.incidents, selectedIncidentId],
   );
 
-  const activeApproval = useMemo(
-    () => data?.approvals.find((a) => a.incidentId === activeIncident?.id) ?? null,
-    [data?.approvals, activeIncident?.id],
+  const selectedScan = useMemo(
+    () =>
+      selectedIncident
+        ? data?.scans.find((s) => s.incidentId === selectedIncident.id) ?? null
+        : data?.scans[0] ?? null,
+    [data?.scans, selectedIncident],
   );
 
-  const activeRun = useMemo(
-    () => data?.runs.find((r) => r.incidentId === activeIncident?.id) ?? null,
-    [data?.runs, activeIncident?.id],
+  const selectedFindings = useMemo(() => {
+    if (!selectedScan) return [];
+    const order: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
+    return (data?.findings ?? [])
+      .filter((f) => f.scanId === selectedScan.id)
+      .sort((a, b) => (order[a.severity] ?? 9) - (order[b.severity] ?? 9));
+  }, [data?.findings, selectedScan]);
+
+  const selectedRun = useMemo(
+    () => (selectedIncident ? data?.runs.find((r) => r.incidentId === selectedIncident.id) ?? null : null),
+    [data?.runs, selectedIncident],
   );
 
-  const displayedSteps = useMemo(() => {
-    if (!activeIncident) return [];
-    if (liveSteps.length > 0 && runningScenario) return liveSteps;
-    return (data?.steps ?? []).filter((s) => s.incidentId === activeIncident.id);
-  }, [activeIncident, data?.steps, liveSteps, runningScenario]);
+  const selectedApproval = useMemo(
+    () =>
+      selectedIncident
+        ? data?.approvals.find((a) => a.incidentId === selectedIncident.id) ?? null
+        : null,
+    [data?.approvals, selectedIncident],
+  );
+
+  const selectedPatch = useMemo(
+    () =>
+      selectedIncident ? data?.patches.find((p) => p.incidentId === selectedIncident.id) ?? null : null,
+    [data?.patches, selectedIncident],
+  );
+
+  const activeSteps = useMemo(() => {
+    if (!selectedIncident) return [];
+    if (streamingId === selectedIncident.id && liveSteps.length > 0) return liveSteps;
+    return (data?.steps ?? []).filter((s) => s.incidentId === selectedIncident.id);
+  }, [data?.steps, liveSteps, selectedIncident, streamingId]);
 
   useEffect(() => {
-    if (activeIncident && statusBadgeRef.current) {
-      scrambleTelemetry(statusBadgeRef.current, activeIncident.status);
+    const nextStatus = selectedIncident?.status ?? null;
+    if (nextStatus && prevStatusRef.current && prevStatusRef.current !== nextStatus) {
+      scrambleTelemetry(statusBadgeRef.current, nextStatus);
     }
-  }, [activeIncident?.id, activeIncident?.status]);
+    prevStatusRef.current = nextStatus;
+  }, [selectedIncident?.status]);
 
   useEffect(() => {
-    if (activeApproval?.toolName === 'propose_bounded_refund') {
-      const amt = Number(activeApproval.proposedArgs.amountCents ?? 0);
-      setEditedAmountDollars((amt / 100).toFixed(2));
-    } else {
-      setEditedAmountDollars('');
-    }
-  }, [activeApproval?.id, activeApproval?.toolName, activeApproval?.proposedArgs]);
-
-  useEffect(() => {
-    if (prefersReducedMotion() || displayedSteps.length === 0) return;
-    ensureGsap();
-    if (spineRef.current) {
-      const gsap = ensureGsap();
-      gsap.fromTo(
-        spineRef.current,
-        { strokeDashoffset: 400 },
-        { strokeDashoffset: 0, duration: 0.7, ease: 'power2.out' },
+    if (!traceSpineRef.current || prefersReducedMotion() || activeSteps.length === 0) return;
+    const ctx = ensureGsap().context(() => {
+      ensureGsap().fromTo(
+        '.trace-node-card',
+        { y: 10, opacity: 0 },
+        { y: 0, opacity: 1, duration: 0.28, stagger: 0.04, ease: 'power3.out' },
       );
-    }
-    if (traceContainerRef.current) {
-      const nodes = traceContainerRef.current.querySelectorAll('[data-trace-node]');
-      if (nodes.length > 0) {
-        ensureGsap().fromTo(
-          nodes[nodes.length - 1]!,
-          { y: 10, opacity: 0 },
-          { y: 0, opacity: 1, duration: 0.35, ease: 'expo.out' },
-        );
-      }
-    }
-  }, [displayedSteps.length]);
+      ensureGsap().fromTo(
+        '.trace-rail-line',
+        { scaleY: 0, transformOrigin: 'top center' },
+        { scaleY: 1, duration: 0.45, ease: 'power2.out' },
+      );
+    }, traceSpineRef);
+    return () => ctx.revert();
+  }, [selectedIncident?.id, activeSteps.length]);
 
-  const handleSimulate = async (scenario: ScenarioSpec['key']) => {
-    setBannerMessage(null);
-    setRunningScenario(scenario);
-    setLiveSteps([]);
-    eventSourceRef.current?.close();
+  const executeAudit = async (payload: {
+    targetUrl?: string;
+    repoOrUrl?: string;
+    snapshotId?: AuditSnapshotKey;
+  }) => {
+    setErrorMsg(null);
+    setDecisionNote(null);
+    setRunningAudit(true);
+    setRunningSnapshot(payload.snapshotId ?? null);
 
     try {
-      const res = await fetch('/api/sandbox/simulate', {
+      const res = await fetch('/api/audit/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario, provider: selectedProvider }),
+        body: JSON.stringify({ ...payload, provider, async: true }),
       });
 
       const json = (await res.json()) as {
+        error?: string;
+        code?: string;
+        scanId?: string;
         incidentId?: string;
         streamUrl?: string;
-        error?: string;
       };
 
-      if (!res.ok || !json.incidentId || !json.streamUrl) {
-        setBannerMessage(json.error ?? 'Failed to start simulation.');
-        setRunningScenario(null);
+      if (!res.ok || !json.streamUrl || !json.incidentId) {
+        setErrorMsg(json.error ?? 'Audit could not start.');
+        setRunningAudit(false);
+        setRunningSnapshot(null);
         return;
       }
 
-      setSelectedId(json.incidentId);
-      await fetchState(json.incidentId);
+      setLiveSteps([]);
+      setStreamingId(json.incidentId);
+      setSelectedIncidentId(json.incidentId);
+      await loadWorkspace();
 
       const es = new EventSource(json.streamUrl);
-      eventSourceRef.current = es;
-
-      es.addEventListener('step', (evt) => {
-        const step = JSON.parse((evt as MessageEvent).data) as TraceStepRow;
-        setLiveSteps((prev) => [...prev, step]);
+      es.addEventListener('step', (ev) => {
+        const parsed = JSON.parse((ev as MessageEvent).data) as TraceStepRow;
+        setLiveSteps((prev) => (prev.some((s) => s.id === parsed.id) ? prev : [...prev, parsed]));
       });
-
       es.addEventListener('done', async () => {
         es.close();
-        setRunningScenario(null);
-        setLiveSteps([]);
-        await fetchState(json.incidentId);
+        setStreamingId(null);
+        setRunningAudit(false);
+        setRunningSnapshot(null);
+        await loadWorkspace();
       });
-
       es.addEventListener('error', async () => {
         es.close();
-        setRunningScenario(null);
-        await fetchState(json.incidentId);
+        setStreamingId(null);
+        setRunningAudit(false);
+        setRunningSnapshot(null);
+        await loadWorkspace();
       });
-    } catch {
-      setBannerMessage('Network error while simulating incident.');
-      setRunningScenario(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Network error running audit.');
+      setRunningAudit(false);
+      setRunningSnapshot(null);
     }
   };
 
-  const handleDecision = async (decision: 'approve' | 'reject') => {
-    if (!activeApproval || deciding) return;
+  const handleDecision = async (decision: 'approve' | 'reject', forceExportOnly = false) => {
+    if (!selectedApproval || deciding) return;
     setDeciding(true);
-    setBannerMessage(null);
+    setDecisionNote(null);
     try {
-      const parsedCents = Math.round(Number(editedAmountDollars) * 100);
-      const useEdited =
-        decision === 'approve' &&
-        activeApproval.toolName === 'propose_bounded_refund' &&
-        Number.isFinite(parsedCents) &&
-        parsedCents > 0 &&
-        parsedCents !== Number(activeApproval.proposedArgs.amountCents);
-
-      const res = await fetch(`/api/approvals/${activeApproval.id}/decide`, {
+      const res = await fetch(`/api/approvals/${selectedApproval.id}/decide`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           decision,
-          idempotencyKey: `ui_${activeApproval.id}_${decision}`,
-          ...(useEdited ? { editedAmountCents: parsedCents } : {}),
+          idempotencyKey: `ui_${selectedApproval.id}_${decision}`,
+          ...(githubPat.trim() && !forceExportOnly ? { githubToken: githubPat.trim() } : { exportOnly: true }),
+          reason:
+            decision === 'approve'
+              ? forceExportOnly || !githubPat.trim()
+                ? 'Approved verified .patch export from Audit Room'
+                : 'Approved real GitHub PR creation from Audit Room'
+              : 'Rejected proposed patch from Audit Room',
         }),
       });
-      const out = (await res.json()) as { status?: string; message?: string; error?: string };
-      setBannerMessage(out.message ?? out.error ?? `Decision recorded (${out.status ?? res.status})`);
-      await fetchState(activeIncident?.id);
+      const out = (await res.json()) as {
+        message?: string;
+        prUrl?: string;
+        prNumber?: number;
+        status?: string;
+      };
+      setGithubPat(''); // Wipe transient PAT immediately from React memory
+      setDecisionNote(out.message ?? `Decision completed (${out.status ?? res.status})`);
+      await loadWorkspace();
     } finally {
       setDeciding(false);
     }
@@ -308,24 +402,20 @@ export function ControlRoom() {
 
   const handleReset = async () => {
     setResetting(true);
-    setBannerMessage(null);
-    eventSourceRef.current?.close();
-    setLiveSteps([]);
-    setRunningScenario(null);
+    setErrorMsg(null);
+    setDecisionNote(null);
     try {
       await fetch('/api/sandbox/reset', { method: 'POST' });
-      setSelectedId(null);
-      await fetchState();
+      setLiveSteps([]);
+      setSelectedIncidentId(null);
+      await loadWorkspace();
     } finally {
       setResetting(false);
     }
   };
 
-  const filteredIncidents = useMemo(() => {
-    const list = data?.incidents ?? [];
-    if (filterStatus === 'ALL') return list;
-    return list.filter((i) => i.status === filterStatus);
-  }, [data?.incidents, filterStatus]);
+  const verifiedCount = (data?.scans ?? []).filter((s) => s.status === 'COMPLETED').length;
+  const criticalTotal = (data?.findings ?? []).filter((f) => f.severity === 'CRITICAL').length;
 
   return (
     <div className="min-h-screen bg-[#08090f] bg-coord-grid">
@@ -333,473 +423,511 @@ export function ControlRoom() {
         workspaceId={data?.workspaceId}
         dbEngine={data?.engine}
         llmProvider={data?.llmProvider}
-        selectedProvider={selectedProvider}
-        onProviderChange={setSelectedProvider}
+        selectedProvider={provider}
+        onProviderChange={setProvider}
         onResetSandbox={handleReset}
         resetting={resetting}
       />
 
-      {/* Compact Editorial Hero Header */}
-      <section className="border-b border-white/10 bg-[#08090f]/80">
-        <div className="mx-auto flex max-w-[1440px] flex-col justify-between gap-4 px-4 py-7 sm:px-6 lg:flex-row lg:items-end">
+      <AuditRail
+        running={runningAudit}
+        runningSnapshot={runningSnapshot}
+        errorMsg={errorMsg}
+        onRunTarget={(params) => void executeAudit(params)}
+        onRunSnapshot={(key) => void executeAudit({ snapshotId: key })}
+      />
+
+      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
           <div>
-            <p className="font-mono-tabular text-[11px] uppercase tracking-[0.18em] text-[#939bb0]">
-              Verifiable AI Operations &amp; Incident Control Plane
+            <p className="font-mono-tabular text-[11px] uppercase tracking-[0.16em] text-[#939bb0]">
+              01 · Pre-Launch Verification Control Room
             </p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-              Operational{' '}
+            <h1 className="mt-1.5 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+              Audit{' '}
               <span className="font-serif-editorial font-normal italic text-[#b9c8ff]">
-                verification
-              </span>
-              , not blind autonomy.
+                before
+              </span>{' '}
+              you ship
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 font-mono-tabular text-xs text-[#939bb0]">
-            <div>
-              <span className="block text-[10px] uppercase tracking-wider text-white/45">
-                Incidents
+          <div className="grid grid-cols-3 divide-x divide-white/10 rounded-xl border border-white/10 bg-[#0d1018] font-mono-tabular">
+            <div className="px-4 py-2.5">
+              <span className="block text-[10px] uppercase tracking-wider text-[#939bb0]">
+                Scans Run
               </span>
-              <span className="text-sm text-white">{data?.incidents.length ?? 0}</span>
+              <span className="mt-0.5 block text-lg font-semibold text-white">{verifiedCount}</span>
             </div>
-            <div className="h-6 w-px bg-white/10" />
-            <div>
-              <span className="block text-[10px] uppercase tracking-wider text-white/45">
-                Pending HITL
+            <div className="px-4 py-2.5">
+              <span className="block text-[10px] uppercase tracking-wider text-[#939bb0]">
+                Critical Risks
               </span>
-              <span className="text-sm text-amber-300">
-                {(data?.approvals ?? []).filter((a) => a.status === 'PENDING').length}
+              <span className="mt-0.5 block text-lg font-semibold text-rose-400">
+                {criticalTotal}
               </span>
             </div>
-            <div className="h-6 w-px bg-white/10" />
-            <div>
-              <span className="block text-[10px] uppercase tracking-wider text-white/45">
-                MCP Endpoint
+            <div className="px-4 py-2.5">
+              <span className="block text-[10px] uppercase tracking-wider text-[#939bb0]">
+                AI Key Req
               </span>
-              <span className="text-sm text-emerald-300">/api/mcp</span>
+              <span className="mt-0.5 block text-lg font-semibold text-emerald-300">0%</span>
             </div>
           </div>
         </div>
-      </section>
 
-      <SimulateRail runningScenario={runningScenario} onSimulate={handleSimulate} />
-
-      {bannerMessage && (
-        <div className="mx-auto max-w-[1440px] px-4 pt-4 sm:px-6">
-          <div
-            role="status"
-            className="flex items-center justify-between rounded-lg border border-white/15 bg-[#0d1018] px-4 py-2.5 font-mono-tabular text-xs text-white"
-          >
-            <span>{bannerMessage}</span>
-            <Link
-              href="/store"
-              className="text-[#7da2ff] underline-offset-4 hover:underline"
-            >
-              Inspect SQL Ledger →
-            </Link>
-          </div>
-        </div>
-      )}
-
-      {/* Master-Detail Control Plane Grid */}
-      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-        <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-white/10 bg-[#0d1018] lg:grid-cols-[360px_minmax(0,1fr)]">
-          {/* Left Rail: Incident Queue */}
-          <aside className="border-b border-white/10 lg:border-r lg:border-b-0">
-            <div className="border-b border-white/10 px-4 py-3">
-              <div className="flex items-center justify-between">
-                <h2 className="font-mono-tabular text-[11px] uppercase tracking-[0.14em] text-[#939bb0]">
-                  Incident Queue
-                </h2>
-                <span className="font-mono-tabular text-[11px] text-white/60">
-                  {filteredIncidents.length}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left Queue: Audit & Incident Ledger */}
+          <section className="min-w-0 lg:col-span-4" aria-label="Audit Run Queue">
+            <div className="rounded-xl border border-white/10 bg-[#0d1018]">
+              <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+                <span className="font-mono-tabular text-xs font-medium uppercase tracking-wider text-white">
+                  Audit Queue
+                </span>
+                <span className="font-mono-tabular text-[11px] text-[#939bb0]">
+                  {data?.incidents.length ?? 0} total
                 </span>
               </div>
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {['ALL', 'AWAITING_APPROVAL', 'VERIFIED', 'BLOCKED', 'ESCALATED'].map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setFilterStatus(st)}
-                    className={`rounded-full border px-2 py-0.5 font-mono-tabular text-[10px] transition-colors ${
-                      filterStatus === st
-                        ? 'border-white bg-white text-[#08090f]'
-                        : 'border-white/10 text-[#939bb0] hover:border-white/25 hover:text-white'
-                    }`}
-                  >
-                    {st === 'AWAITING_APPROVAL' ? 'HITL' : st}
-                  </button>
-                ))}
-              </div>
-            </div>
 
-            <div ref={queueRef} className="divide-y divide-white/[0.07]">
-              {filteredIncidents.length === 0 ? (
-                <div className="p-6 text-center">
-                  <p className="text-sm font-medium text-white">No incidents yet</p>
-                  <p className="mt-1 text-xs text-[#939bb0]">
-                    Click any scenario button above to trigger a signed webhook and stream the agent trace.
-                  </p>
-                </div>
-              ) : (
-                filteredIncidents.map((inc) => {
-                  const selected = inc.id === activeIncident?.id;
+              <div ref={listContainerRef} className="divide-y divide-white/[0.07]">
+                {(!data || data.incidents.length === 0) && (
+                  <div className="px-4 py-10 text-center">
+                    <p className="text-sm text-[#939bb0]">No audits run yet.</p>
+                    <p className="mt-1 text-xs text-[#939bb0]/70">
+                      Paste any live URL or GitHub repo above, or launch a preset snapshot.
+                    </p>
+                  </div>
+                )}
+
+                {(data?.incidents ?? []).map((inc) => {
+                  const active = inc.id === selectedIncident?.id;
+                  const linkedScan = data?.scans.find((s) => s.incidentId === inc.id);
                   return (
                     <button
                       key={inc.id}
-                      data-flip-id={inc.id}
                       type="button"
-                      onClick={() => setSelectedId(inc.id)}
-                      className={`block w-full px-4 py-3.5 text-left transition-colors ${
-                        selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
+                      data-flip-card={inc.id}
+                      data-testid={`incident-row-${inc.id}`}
+                      onClick={() => setSelectedIncidentId(inc.id)}
+                      className={`w-full px-4 py-3.5 text-left transition-colors ${
+                        active
+                          ? 'bg-[#131722] ring-1 ring-inset ring-[#4f7cff]/60'
+                          : 'hover:bg-white/[0.025]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono-tabular text-[11px] text-[#939bb0]">
-                          {inc.id} · {inc.source}
+                          {linkedScan ? linkedScan.reportSlug : inc.id.slice(0, 12)}
                         </span>
-                        <span
-                          className={`rounded-full border px-2 py-0.5 font-mono-tabular text-[10px] ${
-                            STATUS_STYLE[inc.status] ?? STATUS_STYLE.OPEN
-                          }`}
-                        >
-                          {inc.status}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {linkedScan && linkedScan.status === 'COMPLETED' && (
+                            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-white">
+                              {linkedScan.score}/100 {linkedScan.grade}
+                            </span>
+                          )}
+                          <span
+                            className={`rounded-full border px-2 py-0.5 font-mono-tabular text-[10px] font-medium ${statusBadgeStyle(inc.status)}`}
+                          >
+                            {inc.status}
+                          </span>
+                        </div>
                       </div>
-                      <p className="mt-1.5 text-sm font-medium text-white">{inc.title}</p>
-                      {inc.injectionDetected && (
-                        <span className="mt-1.5 inline-flex items-center gap-1 font-mono-tabular text-[10px] text-rose-300">
-                          <ShieldAlert className="h-3 w-3" />
-                          TAINTED_INPUT ({inc.injectionMatches.join(', ')})
-                        </span>
-                      )}
+
+                      <p className="mt-1.5 line-clamp-1 text-sm font-medium text-white">
+                        {inc.title}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 font-mono-tabular text-[10px] text-[#939bb0]">
+                        <span className="uppercase">{inc.source}</span>
+                        {linkedScan && (
+                          <span className="text-emerald-300">
+                            {linkedScan.llmUsed ? '· AI Summary Added' : '· Zero-Key Engine'}
+                          </span>
+                        )}
+                      </div>
                     </button>
                   );
-                })
-              )}
+                })}
+              </div>
             </div>
-          </aside>
+          </section>
 
-          {/* Right Canvas: Kinetic Trace Timeline + Paper Approval Sheet */}
-          <section className="min-w-0 p-5 sm:p-6">
-            {!activeIncident ? (
-              <div className="flex min-h-[420px] flex-col items-center justify-center border border-dashed border-white/10 p-8 text-center">
-                <Terminal className="h-7 w-7 text-[#4f7cff]" />
-                <h3 className="mt-3 text-lg font-medium text-white">
-                  Control Room Standing By
-                </h3>
-                <p className="mt-1.5 max-w-md text-sm text-[#939bb0]">
-                  Trigger one of the 4 sandbox incidents above. Every MCP tool call, policy check,
-                  and Postgres invariant assertion streams here in real time.
+          {/* Right Pane: Brutal Audit Dossier, Diff Gate & SSE Telemetry */}
+          <section className="min-w-0 space-y-5 lg:col-span-8" aria-label="Audit Dossier & Trace">
+            {!selectedIncident ? (
+              <div className="flex min-h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-white/15 bg-[#0d1018]/60 p-8 text-center">
+                <Terminal className="h-8 w-8 text-[#4f7cff]" />
+                <h2 className="mt-3 text-lg font-medium text-white">Ready for live verification</h2>
+                <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#939bb0]">
+                  Enter any live web URL or GitHub repo above—or pick Preset 01–03—to run SSRF-safe JS bundle secret checks, npm/OSV.dev supply-chain checks, and TypeScript AST security scans.
                 </p>
               </div>
             ) : (
-              <div className="space-y-6">
-                {/* Active Incident Header */}
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-5">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono-tabular text-xs text-[#939bb0]">
-                        {activeIncident.id}
-                      </span>
-                      <span
-                        ref={statusBadgeRef}
-                        data-testid="incident-status-badge"
-                        className={`rounded-full border px-2.5 py-0.5 font-mono-tabular text-[11px] font-medium ${
-                          STATUS_STYLE[activeIncident.status] ?? STATUS_STYLE.OPEN
-                        }`}
-                      >
-                        {activeIncident.status}
-                      </span>
-                      {activeIncident.injectionDetected && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 font-mono-tabular text-[11px] text-rose-300">
-                          <AlertOctagon className="h-3 w-3" />
-                          TAINTED_INPUT
-                        </span>
-                      )}
-                    </div>
-                    <h2 className="mt-2 text-xl font-semibold tracking-tight text-white">
-                      {activeIncident.title}
-                    </h2>
-                    <p className="mt-1 text-sm text-[#939bb0]">{activeIncident.summary}</p>
-                    {activeIncident.resolutionSummary && (
-                      <p className="mt-2 font-mono-tabular text-xs text-white/85">
-                        Resolution: {activeIncident.resolutionSummary}
-                      </p>
-                    )}
-                  </div>
-
-                  {activeRun && (
-                    <div className="grid grid-cols-3 gap-4 rounded-lg border border-white/10 bg-[#08090f] px-4 py-2.5 font-mono-tabular text-xs">
-                      <div>
-                        <span className="block text-[10px] text-[#939bb0]">Model</span>
-                        <span className="text-white">{activeRun.modelProvider}</span>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] text-[#939bb0]">Tokens</span>
-                        <span className="text-white">{activeRun.totalTokens}</span>
-                      </div>
-                      <div>
-                        <span className="block text-[10px] text-[#939bb0]">Latency</span>
-                        <span className="text-white">{activeRun.durationMs}ms</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Kinetic Execution Trace Spine */}
-                <div>
-                  <div className="mb-3 flex items-center justify-between">
-                    <h3 className="font-mono-tabular text-[11px] uppercase tracking-[0.14em] text-[#939bb0]">
-                      Execution &amp; Policy Trace ({displayedSteps.length} steps)
-                    </h3>
-                    {runningScenario && (
-                      <span className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[#7da2ff]">
-                        <Clock className="h-3 w-3 animate-spin" />
-                        SSE Streaming Live…
-                      </span>
-                    )}
-                  </div>
-
-                  <div ref={traceContainerRef} className="relative pl-7">
-                    <svg
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-2 left-[10px] h-[calc(100%-16px)] w-[2px]"
-                    >
-                      <line
-                        ref={spineRef}
-                        x1="1"
-                        y1="0"
-                        x2="1"
-                        y2="100%"
-                        stroke="rgba(79, 124, 255, 0.45)"
-                        strokeWidth="2"
-                        strokeDasharray="400"
-                      />
-                    </svg>
-
-                    <ol className="space-y-2.5">
-                      {displayedSteps.map((step) => {
-                        const expanded = Boolean(expandedStepIds[step.id]);
-                        return (
-                          <li
-                            key={step.id}
-                            data-trace-node
-                            className="relative rounded-lg border border-white/10 bg-[#08090f] px-3.5 py-2.5"
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={`absolute top-4 -left-[22px] h-2.5 w-2.5 rounded-full border border-[#08090f] ${
-                                !step.passed
-                                  ? 'bg-rose-500'
-                                  : step.stepType === 'hitl_pause'
-                                    ? 'bg-amber-400'
-                                    : step.stepType === 'mcp_tool_call'
-                                      ? 'bg-[#4f7cff]'
-                                      : 'bg-emerald-400'
-                              }`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedStepIds((p) => ({ ...p, [step.id]: !p[step.id] }))
-                              }
-                              className="flex w-full items-start justify-between gap-2 text-left sm:items-center"
-                            >
-                              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                                {expanded ? (
-                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#939bb0]" />
-                                ) : (
-                                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#939bb0]" />
-                                )}
-                                <span className="font-mono-tabular text-[10px] uppercase tracking-wider text-[#939bb0]">
-                                  {String(step.seq).padStart(2, '0')} · {step.stepType}
-                                </span>
-                                <span className="text-xs font-medium text-white">
-                                  {step.title}
-                                </span>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-2 font-mono-tabular text-[11px]">
-                                <span className="text-[#939bb0]">{step.latencyMs}ms</span>
-                                <span
-                                  className={
-                                    step.passed ? 'text-emerald-400' : 'text-rose-400'
-                                  }
-                                >
-                                  {step.passed ? 'PASS' : 'BLOCK'}
-                                </span>
-                              </div>
-                            </button>
-
-                            {expanded && (
-                              <div className="mt-2.5 grid gap-2 border-t border-white/10 pt-2.5 font-mono-tabular text-[11px] sm:grid-cols-2">
-                                <div>
-                                  <span className="block text-[10px] uppercase text-[#939bb0]">
-                                    Input Args
-                                  </span>
-                                  <pre className="mt-1 overflow-x-auto rounded bg-black/40 p-2 text-white/80">
-                                    {JSON.stringify(step.inputJson ?? {}, null, 2)}
-                                  </pre>
-                                </div>
-                                <div>
-                                  <span className="block text-[10px] uppercase text-[#939bb0]">
-                                    Observation
-                                  </span>
-                                  <pre className="mt-1 overflow-x-auto rounded bg-black/40 p-2 text-white/80">
-                                    {JSON.stringify(step.outputJson ?? {}, null, 2)}
-                                  </pre>
-                                </div>
-                              </div>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  </div>
-                </div>
-
-                {/* High-Contrast Paper Approval Sheet (Portfolio Signature Contrast) */}
-                {activeApproval && (
+              <>
+                {/* Paper Audit Report Card */}
+                {selectedScan && (
                   <div
-                    data-testid="approval-sheet"
-                    className="rounded-xl border border-black/10 bg-[#f4f5f8] p-5 text-[#0b0d12]"
+                    data-testid="audit-dossier"
+                    className="rounded-xl border border-white/15 bg-[#f4f5f8] p-5 text-[#0b0d12] shadow-xl"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 pb-3.5">
-                      <div>
-                        <span className="font-mono-tabular text-[10px] uppercase tracking-[0.16em] text-[#4f7cff]">
-                          Human-in-the-Loop Mutation Gate · {activeApproval.id}
-                        </span>
-                        <h3 className="mt-1 text-lg font-semibold tracking-tight">
-                          Proposed Tool: <code>{activeApproval.toolName}</code>
-                        </h3>
-                      </div>
-                      <span className="rounded-full border border-black/15 bg-white px-3 py-1 font-mono-tabular text-xs font-medium">
-                        {activeApproval.status}
-                      </span>
-                    </div>
-
-                    <div className="mt-4 grid gap-4 md:grid-cols-2">
-                      {/* SQL Row Diff */}
-                      <div className="rounded-lg border border-black/10 bg-white p-4">
-                        <span className="font-mono-tabular text-[10px] uppercase tracking-[0.14em] text-[#525866]">
-                          Atomic State Diff ({activeApproval.stateDiffPreview.table} ·{' '}
-                          {activeApproval.stateDiffPreview.recordId})
-                        </span>
-                        <div className="mt-3 grid grid-cols-1 gap-3 font-mono-tabular text-xs sm:grid-cols-2">
-                          <div className="min-w-0 rounded border border-black/10 bg-[#f8f9fb] p-2.5">
-                            <span className="block text-[10px] uppercase text-[#525866]">
-                              Before
-                            </span>
-                            <pre className="mt-1 whitespace-pre-wrap break-words text-[#0b0d12]">
-                              {JSON.stringify(activeApproval.stateDiffPreview.before, null, 2)}
-                            </pre>
-                          </div>
-                          <div className="min-w-0 rounded border border-emerald-600/30 bg-emerald-50 p-2.5">
-                            <span className="block text-[10px] uppercase text-emerald-700">
-                              Proposed After
-                            </span>
-                            <pre className="mt-1 whitespace-pre-wrap break-words text-emerald-950">
-                              {JSON.stringify(activeApproval.stateDiffPreview.after, null, 2)}
-                            </pre>
-                          </div>
+                    <div className="flex flex-col gap-3 border-b border-[#0b0d12]/12 pb-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                      <div className="min-w-0 w-full sm:w-auto sm:flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-tabular text-[11px] font-semibold uppercase tracking-wider text-[#4f7cff]">
+                            Verified Audit Dossier
+                          </span>
+                          <span className="rounded-full bg-[#0b0d12]/10 px-2 py-0.5 font-mono-tabular text-[10px] font-medium text-[#0b0d12]">
+                            {selectedScan.llmUsed ? '10% AI Enriched' : '100% Zero-Key Deterministic'}
+                          </span>
                         </div>
-                        <p className="mt-2.5 font-mono-tabular text-[11px] text-[#525866]">
-                          Post-commit Ledger Net Delta:{' '}
-                          <strong className="text-emerald-700">
-                            {formatDollars(activeApproval.stateDiffPreview.ledgerDeltaCents)} (Balanced)
-                          </strong>
+                        <h2 className="mt-1 break-all text-lg font-semibold tracking-tight text-[#0b0d12] sm:text-xl">
+                          {selectedScan.targetUrl ||
+                            `${selectedScan.repoOwner}/${selectedScan.repoName}`}
+                        </h2>
+                        <p className="mt-0.5 font-mono-tabular text-[11px] text-[#525866]">
+                          Report ID: {selectedScan.reportSlug}
+                          {selectedScan.headSha ? ` · SHA ${selectedScan.headSha.slice(0, 7)}` : ''}
                         </p>
                       </div>
 
-                      {/* Deterministic Policy Checks */}
-                      <div className="rounded-lg border border-black/10 bg-white p-4">
-                        <span className="font-mono-tabular text-[10px] uppercase tracking-[0.14em] text-[#525866]">
-                          Deterministic Policy Checks ({activeApproval.policyReport.code})
+                      <div className="flex items-center gap-3">
+                        <div
+                          data-testid="audit-score-badge"
+                          className={`rounded-xl border px-3.5 py-2 text-right font-mono-tabular ${gradeAccentClass(selectedScan.grade)}`}
+                        >
+                          <span className="block text-[10px] uppercase tracking-wider opacity-75">
+                            Launch Score
+                          </span>
+                          <span className="text-2xl font-bold leading-none">
+                            {selectedScan.score}
+                            <span className="text-sm font-medium opacity-75">/100</span> ·{' '}
+                            {selectedScan.grade}
+                          </span>
+                        </div>
+
+                        <span
+                          ref={statusBadgeRef}
+                          data-testid="incident-status-badge"
+                          className="rounded-full bg-[#0b0d12] px-3 py-1 font-mono-tabular text-xs font-medium text-white"
+                        >
+                          {selectedIncident.status}
                         </span>
-                        <ul className="mt-3 space-y-2">
-                          {activeApproval.policyReport.checks.map((chk) => (
-                            <li
-                              key={chk.name}
-                              className="flex items-start gap-2 font-mono-tabular text-xs"
-                            >
-                              {chk.passed ? (
-                                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                              ) : (
-                                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
-                              )}
-                              <div>
-                                <span className="font-medium text-[#0b0d12]">{chk.name}</span>
-                                <span className="block text-[11px] text-[#525866]">
-                                  {chk.detail}
-                                </span>
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
                       </div>
                     </div>
 
-                    {activeApproval.status === 'PENDING' ? (
-                      <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-black/10 pt-4">
-                        {activeApproval.toolName === 'propose_bounded_refund' ? (
-                          <label className="block font-mono-tabular text-xs text-[#525866]">
-                            <span className="block text-[10px] uppercase tracking-wider">
-                              Bounded Refund Override (USD)
-                            </span>
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0.01"
-                              value={editedAmountDollars}
-                              onChange={(e) => setEditedAmountDollars(e.target.value)}
-                              className="mt-1 w-40 rounded-lg border border-black/20 bg-white px-3 py-1.5 text-sm text-[#0b0d12] outline-none focus:border-[#4f7cff]"
-                            />
-                          </label>
-                        ) : (
-                          <div className="flex items-center gap-2 font-mono-tabular text-xs text-[#525866]">
-                            <Cpu className="h-4 w-4 text-[#4f7cff]" />
-                            <span>Executes inside ACID Postgres transaction + invariant check</span>
+                    {/* Quick Action Bar: Shareable Proof Link & 1-Click Cursor Fix Prompt */}
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#0b0d12]/10 pb-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <CopyPromptButton text={selectedScan.ideFixPrompt || selectedIncident.title} />
+                        <button
+                          type="button"
+                          onClick={() => setShowPromptPreview((v) => !v)}
+                          className="rounded-lg border border-[#0b0d12]/15 px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#525866] hover:text-[#0b0d12]"
+                        >
+                          {showPromptPreview ? 'Hide Prompt' : 'Preview Prompt'}
+                        </button>
+                      </div>
+
+                      <Link
+                        href={`/report/${selectedScan.reportSlug}`}
+                        data-testid="share-report-link"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b0d12] px-3 py-1.5 font-mono-tabular text-[11px] font-medium text-white hover:bg-[#1b2232]"
+                      >
+                        <span>Share Public Report</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
+
+                    {showPromptPreview && selectedScan.ideFixPrompt && (
+                      <pre className="mt-3 max-h-48 overflow-auto rounded-lg border border-[#0b0d12]/15 bg-white p-3 font-mono-tabular text-[11px] whitespace-pre-wrap text-[#0b0d12]">
+                        {selectedScan.ideFixPrompt}
+                      </pre>
+                    )}
+
+                    {selectedScan.aiSummary && (
+                      <div className="mt-3 rounded-lg border border-[#4f7cff]/30 bg-[#4f7cff]/10 p-3 text-xs text-[#0b0d12]">
+                        <span className="block font-mono-tabular text-[10px] font-semibold uppercase tracking-wider text-[#2e57d1]">
+                          Optional AI Launch Priority Summary
+                        </span>
+                        <p className="mt-1 whitespace-pre-line leading-relaxed">
+                          {selectedScan.aiSummary}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Verified Findings List */}
+                    <div className="mt-4 space-y-2">
+                      {selectedFindings.length === 0 ? (
+                        <div className="flex items-center gap-2 rounded-lg border border-emerald-600/25 bg-emerald-500/10 p-3 text-xs text-emerald-900">
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                          <span>Zero security or supply-chain findings detected in this scan.</span>
+                        </div>
+                      ) : (
+                        selectedFindings.map((f) => (
+                          <div
+                            key={f.id}
+                            className="rounded-lg border border-[#0b0d12]/12 bg-white p-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold ${severityPillClass(f.severity)}`}
+                                >
+                                  {f.severity}
+                                </span>
+                                <span className="text-sm font-medium text-[#0b0d12]">
+                                  {f.title}
+                                </span>
+                              </div>
+                              <span className="font-mono-tabular text-[11px] text-rose-700">
+                                -{f.deductionPoints} pts
+                              </span>
+                            </div>
+                            <p className="mt-1.5 break-all font-mono-tabular text-[11px] text-[#525866]">
+                              {f.evidence}
+                              {f.filePath
+                                ? ` · ${f.filePath}${f.lineNumber ? `:${f.lineNumber}` : ''}`
+                                : ''}
+                            </p>
+                            <p className="mt-1 text-xs text-[#0b0d12]/85">
+                              <strong className="font-medium">Fix:</strong> {f.fixGuidance}
+                            </p>
                           </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* HITL Code Diff & Real GitHub PR Gate */}
+                {selectedApproval && selectedPatch && (
+                  <div
+                    data-testid="approval-sheet"
+                    className="rounded-xl border border-amber-500/35 bg-[#f4f5f8] p-5 text-[#0b0d12]"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#0b0d12]/12 pb-3">
+                      <div>
+                        <span className="font-mono-tabular text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-700">
+                          Human-in-the-Loop Patch &amp; AST Gate
+                        </span>
+                        <h3 className="mt-1 text-base font-semibold text-[#0b0d12]">
+                          Proposed fix for{' '}
+                          <code className="font-mono-tabular text-sm">{selectedPatch.filePath}</code>
+                        </h3>
+                        <p className="mt-0.5 font-mono-tabular text-[11px] text-[#525866]">
+                          +{selectedPatch.linesAdded}/-{selectedPatch.linesRemoved} lines · TS AST:{' '}
+                          {selectedPatch.astVerified ? '0 syntax errors' : 'N/A'} · Status:{' '}
+                          {selectedPatch.status}
+                        </p>
+                      </div>
+
+                      <a
+                        href={`/api/patches/${selectedPatch.id}/download`}
+                        data-testid="download-patch-link"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#0b0d12]/20 bg-white px-3 py-1.5 font-mono-tabular text-xs font-medium text-[#0b0d12] hover:bg-[#ebedf2]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Download .patch</span>
+                      </a>
+                    </div>
+
+                    <div className="mt-3">
+                      <DiffLines unifiedDiff={selectedPatch.unifiedDiff} />
+                    </div>
+
+                    <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
+                      {selectedApproval.policyReport.checks.map((chk) => (
+                        <div
+                          key={chk.name}
+                          className="flex items-start gap-2 rounded-lg border border-[#0b0d12]/10 bg-white px-2.5 py-1.5 text-[11px]"
+                        >
+                          {chk.passed ? (
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          ) : (
+                            <AlertOctagon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                          )}
+                          <div>
+                            <span className="block font-mono-tabular font-semibold text-[#0b0d12]">
+                              {chk.name}
+                            </span>
+                            <span className="block text-[#525866]">{chk.detail}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {selectedPatch.prUrl && (
+                      <div className="mt-3 flex items-center justify-between rounded-lg border border-emerald-600/30 bg-emerald-500/10 p-3 font-mono-tabular text-xs text-emerald-950">
+                        <span className="inline-flex items-center gap-2 font-semibold">
+                          <GitPullRequest className="h-4 w-4 text-emerald-700" />
+                          Opened Real PR #{selectedPatch.prNumber}
+                        </span>
+                        <a
+                          href={selectedPatch.prUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 underline"
+                        >
+                          View on GitHub <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    )}
+
+                    {decisionNote && (
+                      <div className="mt-3 rounded-lg border border-[#0b0d12]/15 bg-white px-3 py-2 font-mono-tabular text-xs text-[#0b0d12]">
+                        {decisionNote}
+                      </div>
+                    )}
+
+                    {selectedApproval.status === 'PENDING' && (
+                      <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-[#0b0d12]/10 pt-3">
+                        <input
+                          type="password"
+                          aria-label="Optional GitHub PAT"
+                          placeholder="Optional GitHub PAT for PR creation (in-memory only · never stored)"
+                          value={githubPat}
+                          onChange={(e) => setGithubPat(e.target.value)}
+                          className="min-w-0 basis-full rounded-lg border border-[#0b0d12]/20 bg-white px-3 py-2 font-mono-tabular text-xs text-[#0b0d12] placeholder:text-[#667085] outline-none sm:basis-auto sm:flex-1 sm:min-w-[260px]"
+                        />
+
+                        {githubPat.trim() && (
+                          <button
+                            type="button"
+                            disabled={deciding}
+                            onClick={() => void handleDecision('approve', false)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#4f7cff] px-3.5 py-2 font-mono-tabular text-xs font-semibold text-white hover:bg-[#3f6ae8] disabled:opacity-50"
+                          >
+                            <GitPullRequest className="h-3.5 w-3.5" />
+                            <span>{deciding ? 'Creating PR…' : 'Open Real GitHub PR'}</span>
+                          </button>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={deciding}
-                            onClick={() => handleDecision('reject')}
-                            className="rounded-full border border-black/20 bg-white px-4 py-2 text-xs font-medium text-[#0b0d12] transition-colors hover:bg-black/5 disabled:opacity-50"
-                          >
-                            Reject
-                          </button>
-                          <button
-                            type="button"
-                            disabled={deciding}
-                            data-testid="approve-execute-btn"
-                            onClick={() => handleDecision('approve')}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#0b0d12] px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1e2433] disabled:opacity-50"
-                          >
-                            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                            <span>{deciding ? 'Executing Tx…' : 'Approve & Execute'}</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="mt-4 flex items-center justify-between border-t border-black/10 pt-3 font-mono-tabular text-xs text-[#525866]">
-                        <span>
-                          Decision: <strong>{activeApproval.status}</strong> by{' '}
-                          {activeApproval.decidedBy} — {activeApproval.decisionReason}
-                        </span>
-                        <Link
-                          href="/store"
-                          className="font-medium text-[#4f7cff] hover:underline"
+                        <button
+                          type="button"
+                          data-testid="approve-execute-btn"
+                          disabled={deciding}
+                          onClick={() => void handleDecision('approve', true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b0d12] px-3.5 py-2 font-mono-tabular text-xs font-semibold text-white hover:bg-[#1e2433] disabled:opacity-50"
                         >
-                          Verify in SQL Store →
-                        </Link>
+                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>{deciding ? 'Approving…' : 'Approve & Export .patch'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={deciding}
+                          onClick={() => void handleDecision('reject', true)}
+                          className="rounded-lg border border-rose-600/35 px-3 py-2 font-mono-tabular text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
                       </div>
                     )}
                   </div>
                 )}
-              </div>
+
+                {/* Kinetic Live SSE Telemetry Timeline */}
+                <div className="rounded-xl border border-white/10 bg-[#0d1018] p-5">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Cpu className="h-4 w-4 text-[#4f7cff]" />
+                      <h3 className="font-mono-tabular text-xs font-medium uppercase tracking-wider text-white">
+                        Live Audit Telemetry Spine
+                      </h3>
+                    </div>
+                    {selectedRun && (
+                      <div className="flex items-center gap-3 font-mono-tabular text-[11px] text-[#939bb0]">
+                        <span>
+                          engine:{' '}
+                          <strong className="text-white">
+                            {selectedRun.modelProvider}/{selectedRun.modelName}
+                          </strong>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3" />
+                          {selectedRun.durationMs}ms
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div ref={traceSpineRef} className="relative pl-6">
+                    <div
+                      aria-hidden="true"
+                      className="trace-rail-line absolute bottom-3 left-2 top-2 w-px bg-gradient-to-b from-[#4f7cff] via-white/25 to-emerald-400/50"
+                    />
+
+                    {activeSteps.length === 0 ? (
+                      <p className="py-4 font-mono-tabular text-xs text-[#939bb0]">
+                        {runningAudit ? 'Streaming live verification steps…' : 'No trace steps recorded.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {activeSteps.map((step) => {
+                          const open = Boolean(expandedSteps[step.id]);
+                          return (
+                            <div
+                              key={step.id}
+                              className="trace-node-card relative rounded-lg border border-white/10 bg-[#08090f] p-3"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`absolute -left-[21px] top-4 h-2.5 w-2.5 rounded-full border-2 border-[#08090f] ${
+                                  step.passed ? 'bg-emerald-400' : 'bg-rose-500'
+                                }`}
+                              />
+
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                                  <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono-tabular text-[10px] uppercase text-[#b9c8ff]">
+                                    {step.stepType}
+                                  </span>
+                                  <span className="min-w-0 break-words text-sm font-medium text-white">
+                                    {step.title}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2 font-mono-tabular text-[11px] text-[#939bb0]">
+                                  {!step.passed && (
+                                    <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+                                  )}
+                                  <span>{step.latencyMs}ms</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedSteps((prev) => ({
+                                        ...prev,
+                                        [step.id]: !open,
+                                      }))
+                                    }
+                                    className="rounded p-0.5 hover:bg-white/10 hover:text-white"
+                                    aria-label="Inspect step payload"
+                                  >
+                                    {open ? (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronRight className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {open && (
+                                <pre className="mt-2.5 max-h-56 overflow-auto rounded border border-white/10 bg-[#05060a] p-2.5 font-mono-tabular text-[11px] text-[#939bb0]">
+                                  {JSON.stringify(
+                                    { input: step.inputJson, output: step.outputJson },
+                                    null,
+                                    2,
+                                  )}
+                                </pre>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
             )}
           </section>
         </div>

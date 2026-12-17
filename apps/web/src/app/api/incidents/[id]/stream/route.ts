@@ -3,7 +3,7 @@ import {
   dispatchOperationalAlert,
   getDb,
   incidents,
-  runIncidentInvestigation,
+  runCiRepairInvestigation,
   traceSteps,
   type LlmProviderName,
 } from '@relayops/core';
@@ -68,7 +68,7 @@ export async function GET(
 
         send('status', { incidentId: incident.id, status: 'TRIAGING' });
 
-        const result = await runIncidentInvestigation(db, {
+        const result = await runCiRepairInvestigation(db, {
           workspaceId,
           incidentId: incident.id,
           preferredProvider: providerParam,

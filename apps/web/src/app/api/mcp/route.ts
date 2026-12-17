@@ -1,9 +1,9 @@
-import { createRelayOpsMcpHttpHandler } from '@relayops/core';
+import { createAuditMcpHttpHandler } from '@relayops/core';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const handler = createRelayOpsMcpHttpHandler();
+const handler = createAuditMcpHttpHandler();
 
 export async function POST(req: Request) {
   return handler.fetch(req);

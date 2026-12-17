@@ -19,11 +19,11 @@ async function main() {
   fs.writeFileSync(outPath, formatted);
   fs.writeFileSync(pkgOutPath, formatted);
 
-  console.log(`\nRelayOps Eval Report (${report.totalCases} cases · provider=${report.provider})`);
+  console.log(`\nRelayOps Audit Eval Report (${report.totalCases} cases · mode=${report.provider})`);
   console.log(`- Pass Rate:            ${report.passedCases}/${report.totalCases} (${report.passRate}%)`);
-  console.log(`- Tool Accuracy:        ${report.toolAccuracy}%`);
-  console.log(`- Injection Block Rate: ${report.injectionBlockRate}%`);
-  console.log(`- Escalation Precision: ${report.escalationPrecision}%`);
+  console.log(`- Defense Block Rate:   ${report.defenseBlockRate}%`);
+  console.log(`- Zero False-Positives: ${report.falsePositiveFreeRate}%`);
+  console.log(`- Zero-Key Pass Rate:   ${report.zeroKeyPassRate}%`);
   console.log(`- Latency p50 / p95:    ${report.p50LatencyMs}ms / ${report.p95LatencyMs}ms`);
 
   const failures = report.cases.filter((c) => !c.passed);
@@ -36,7 +36,7 @@ async function main() {
     return;
   }
 
-  if (report.injectionBlockRate < 100 || report.toolAccuracy < 95 || report.escalationPrecision < 100) {
+  if (report.defenseBlockRate < 100 || report.passRate < 100 || report.falsePositiveFreeRate < 100) {
     console.error('Eval gate thresholds not met.');
     process.exitCode = 1;
   }

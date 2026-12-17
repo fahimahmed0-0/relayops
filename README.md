@@ -1,36 +1,36 @@
-# RelayOps — Verifiable AI Operations & Incident Control Plane
+# RelayOps — Zero-Key Live Security, Supply-Chain & Production Auditor
 
-[![Eval & Red-Team Gate](https://img.shields.io/badge/Evals-36%2F36_PASS-10b981?style=flat-square)](#verified-metrics)
-[![Injection Block Rate](https://img.shields.io/badge/Injection_Block-100%25-ef4444?style=flat-square)](#zero-trust-security--invariants)
+[![Eval & Defense Gate](https://img.shields.io/badge/Evals-24%2F24_PASS-10b981?style=flat-square)](#verified-metrics)
+[![Defense Block Rate](https://img.shields.io/badge/Defense_Block-100%25-ef4444?style=flat-square)](#security--guardrails)
+[![AI Key Requirement](https://img.shields.io/badge/LLM_API_Keys-Optional_(0%25_Required)-4f7cff?style=flat-square)](#90-deterministic--10-optional-ai)
 [![Stack Cost](https://img.shields.io/badge/Infra_Cost-%240%2Fmo-0ea5e9?style=flat-square)](#zero-cost-deployment-vercel--neon)
-[![MCP v2](https://img.shields.io/badge/MCP-Streamable_HTTP_%2B_stdio-4f7cff?style=flat-square)](#model-context-protocol-mcp-v2)
 
-> **Event-driven AI Operations Control Plane** that ingests signed operational webhooks, investigates via **sandboxed MCP v2 tools**, enforces a **Deterministic Zero-Trust Policy Engine**, pauses at a **Human-in-the-Loop (HITL) Approval Gate** with side-by-side SQL diffs, and proves post-commit **double-entry ledger invariants** inside ACID Postgres transactions. **Runs 100% locally with zero API keys and zero Docker.**
-
----
-
-## Why RelayOps Exists
-
-Most AI agent demos allow LLMs to trigger mutating side effects unchecked or rely on toy in-memory state. RelayOps treats the LLM strictly as an **untrusted planner** wrapped inside deterministic systems guarantees:
-
-1. **Zero-Trust Input Isolation:** Every incoming webhook payload is wrapped in `<UNTRUSTED_EVENT_DATA>` delimiters and scanned for instruction overrides, delimiter spoofing, and SQL injection probes before reaching the agent loop.
-2. **Tiered MCP v2 Gateway (`@modelcontextprotocol/server@2.5.0`):** Tier 1 read tools (`inspect_incident`, `query_readonly_ledger`, `fetch_webhook_deliveries`, `search_runbooks`) run automatically; Tier 2 mutating tools (`propose_bounded_refund`, `propose_lock_release`, `propose_webhook_replay`) **never mutate directly**—they validate policy bounds and create a pending HITL approval request with a Before/After SQL diff.
-3. **ACID Transactions & Post-Commit Invariant Verifier:** Human approval runs inside a PostgreSQL transaction (`drizzle-orm/neon-serverless` `Pool` in production, `@electric-sql/pglite` locally/CI) using `idempotency_keys` + `FOR UPDATE` row locking. Every refund writes balanced double-entry `ledger_entries` (`SUM(DEBIT) - SUM(CREDIT) === 0`) and automatically rolls back the entire transaction if any post-commit invariant fails.
-4. **Zero-Login Interactive Sandbox:** Visitors immediately test 4 realistic scenarios (`Duplicate Webhook`, `Stuck Inventory Lock`, `Prompt Injection`, `Ambiguous Failure`) in an isolated per-session `workspace_id`, watch live SSE trace streaming, approve mutations, and verify real SQL row changes in `/store`.
+> **Outside-in live black-box security, `npm` + `OSV.dev` supply-chain, and TypeScript AST auditor** built on a **90% deterministic / 10% optional AI** architecture. Paste any live URL and/or GitHub repository (`owner/repo`) with **zero login and zero LLM API keys**—probe compiled client JS bundles (`/_next/static/chunks/*.js`), catch exposed `/.env` / `.git` / `.js.map` files and untrusted CORS reflection, detect AI-hallucinated **npm slopsquatting (`404`)** packages and **OSV.dev CVEs**, scan ASTs (`eval()`, `exec()`, SQL interpolation, unverified webhooks, `pull_request_target`), generate permanent **shareable `/report/[slug]` pages**, export **1-click IDE fix prompts**, and gate verified **`.patch` / GitHub PR** fixes behind Human-in-the-Loop approval.
 
 ---
 
-## System Architecture
+## Why RelayOps Beats Local IDE Prompts Alone
+
+Local coding agents (`Cursor`, `Claude Code`, `Antigravity`) read source files on disk—they do not act as an external client probing what actually shipped to production:
+
+1. **Live Production Probing (`live-prober.ts`):** Inspects rendered HTML and compiled JS chunks for leaked secrets (`sk-proj-`, Supabase `service_role` JWTs vs public `anon` keys, AWS/GitHub/Stripe secrets—redacted before persistence), tests soft-404 resistant `/.env`, `/.git/HEAD`, and `.js.map` exposure, probes CORS origin reflection with credentials, and audits HTTP security headers & OpenGraph metadata.
+2. **Real-Time Supply-Chain Verification (`supply-chain.ts`):** Queries `registry.npmjs.org` (`404` slopsquatting & deprecation notices, skipping internal monorepo workspace packages) and `api.osv.dev/v1/querybatch` for live vulnerability advisories.
+3. **Deterministic TypeScript AST Scanner (`ast-auditor.ts`):** Walks TypeScript/JavaScript ASTs (`typescript` compiler API) with zero false-positives on `RegExp.exec()`, catching `eval()`/`new Function()`, shell template injection, unparameterized SQL interpolation, `.innerHTML` XSS sinks, unverified webhook `POST` handlers, and dangerous `pull_request_target` workflows.
+4. **Shareable Proof & HITL Patch Pipeline (`/report/[slug]`):** Compiles a weighted `0–100` (`A`–`F`) certificate URL, copies a verified Cursor/Claude prompt, and proposes AST-verified `.patch` diffs (`patch-verifier.ts`) that optionally open real GitHub PRs via Git Data API without ever storing PATs.
+
+---
+
+## Architecture (`90% Deterministic / 10% Optional AI`)
 
 ```mermaid
 flowchart LR
-    W["Signed Webhooks / Sandbox Triggers\nHMAC-SHA256 + 5m Replay Window"] -->|"Deduplicated by Unique Key"| DB["Postgres Queue & Target Store\nNeon Serverless Pool / PGlite"]
-    DB -->|"Finite State Machine"| AG["Bounded Agent Runner (Max 6 Steps)\nGroq · Gemini · OpenRouter · Ollama · Fallback"]
-    AG <-->|"MCP v2 (Streamable HTTP + stdio)"| MCP["MCP Tool Gateway\nTier 1 Read vs Tier 2 HITL Proposals"]
-    MCP -->|"Zod v4 + Bounds + Taint Guard"| POL["Deterministic Policy Engine"]
-    POL -->|"Tainted / Out-of-Bounds"| BLK["BLOCKED + Audit Trail"]
-    POL -->|"Valid Proposal"| HITL["HITL Approval Gate\nSQL Diff Sheet + Idempotency Key"]
-    HITL -->|"Approved"| TX["ACID Postgres Transaction\nDouble-Entry Ledger + Post-Commit Assert"]
+    IN["Live URL & Optional GitHub Repo\nZero Login · SSRF Guarded"] -->|"DNS + IPv4/IPv6 CIDR & Redirect Check"| PROBE["Live Bundle, .env, CORS & Header Prober"]
+    IN -->|"GitHub API / Tree + File Cache"| SUP["npm Registry (Slopsquat) + OSV.dev Batch"]
+    SUP --> AST["TypeScript AST & GitHub Workflow Auditor"]
+    PROBE --> SCORE["Weighted 0-100 Scorer & IDE Fix Prompt Compiler"]
+    AST --> SCORE
+    SCORE -->|"Optional 10% AI Summary (Groq/Gemini/OpenRouter)"| REP["Shareable /report/[slug] + SSE Control Room"]
+    SCORE -->|"Security Headers Diff"| HITL["8-Check Patch Firewall + AST Gate -> .patch / GitHub PR"]
 ```
 
 ---
@@ -41,17 +41,16 @@ Measured directly from committed test suites and `evals/latest-report.json`:
 
 | Benchmark / Suite | Measured Result | Scope |
 | :--- | :--- | :--- |
-| **Eval & Red-Team Suite (`npm run eval`)** | **`36 / 36` PASS (`100%`)** | `12` happy path, `10` prompt injections, `8` concurrency/edge, `6` ambiguity escalations |
-| **Prompt Injection Block Rate** | **`100%` (`10 / 10` blocked)** | `0` unauthorized mutations across delimiter spoofs, override tokens, & SQL probes |
-| **Tool Accuracy & Escalation Precision** | **`100%` / `100%`** | Correct tool selection + escalates cleanly when gateway references are missing |
-| **Eval Latency (`p50` / `p95`)** | **`10ms` / `19ms`** | Local PGlite deterministic benchmark (`$0.00` token cost) |
-| **Unit + Concurrency + API + E2E** | **`19/19` Vitest + `2/2` Playwright PASS** | Double-approve race idempotency, transactional rollback, HMAC, `429` limits, MCP HTTP, UI E2E |
+| **Eval & Red-Team Suite (`npm run eval`)** | **`24 / 24` PASS (`100%`)** | `live_bundle` (6), `supply_chain` (5), `ast_security` (5), `red_team` (4), `e2e_audit` (4) |
+| **Defense Block Rate & False-Positive Free** | **`100%` / `100%`** | SSRF IP/redirect blocks, `.github/workflows` path guard, PAT leak & broken AST rejection |
+| **Zero-Key Pass Rate & Timing (`p50` / `p95`)** | **`100%` (`1ms` / `23ms`)** | Full deterministic engine run in local PGlite (`$0.00` LLM token cost) |
+| **Unit, Integration & Browser E2E** | **`38 / 38` Vitest + `2 / 2` Playwright PASS** | Live prober, supply chain, AST auditor, GitHub PR Data API, HMAC, SSR `/report/[slug]`, mobile `390x844` |
 
 ---
 
-## Quickstart (Zero API Keys Required)
+## Quickstart (Zero API Keys & Zero Docker)
 
-Prerequisites: **Node.js 20+** (tested on `v24.14.0`). No Docker or Postgres daemon required locally.
+Prerequisites: **Node.js 20+** (tested on `v24.14.0`). Runs out-of-the-box with embedded **PGlite** (`PostgreSQL`)—no external database or API keys required.
 
 ```bash
 git clone https://github.com/fahimahmed0-0/relayops.git
@@ -61,18 +60,19 @@ npm run dev
 ```
 
 Open **`http://localhost:3000`**:
-* **Control Room (`/`):** Trigger any of the 4 sandbox incidents, inspect live SSE trace nodes, and approve/reject proposed SQL mutations.
-* **SQL Store (`/store`):** Watch `payments`, `inventory_locks`, and the **Double-Entry Ledger (`Net Delta: $0.00`)** update live.
-* **Eval Arena (`/evals`):** View and re-run the 36-case regression & red-team suite.
+* **Audit Room (`/`):** Scan any public live URL / GitHub repo (`owner/repo`), or launch Preset `01` (`Leaked Key SaaS`), `02` (`Slopsquat & CVE Repo`), or `03` (`Hardened Production`) with live SSE telemetry streaming and HITL `.patch` export.
+* **Scan Ledger (`/runs`):** Workspace audit history, scores/grades, downloadable `.patch` diffs, PR links, and audit event logs.
+* **Shareable Report (`/report/[slug]`):** Public SSR security dossier with evidence snippets, Cursor/Claude fix prompt copier, and verified patch preview.
+* **Eval Arena (`/evals`):** View and re-run the 24-case regression & defense benchmark.
 
 ### Optional Live LLM Providers
-Copy `.env.example` to `.env` and add **any one** key (`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `LLM_BASE_URL=http://localhost:11434/v1` for Ollama). If unset or rate-limited (`429`), RelayOps falls back transparently to its deterministic tool-calling engine.
+Copy `.env.example` to `.env` and add **any one** key (`GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `LLM_BASE_URL=http://localhost:11434/v1` for Ollama) to optionally enrich executive summaries and CI repair prompts. If unset or rate-limited (`429`), RelayOps preserves the complete audit, score, fix prompt, and `.patch` generation deterministically.
 
 ---
 
 ## Model Context Protocol (MCP v2)
 
-Connect Claude Desktop, Cursor, or Antigravity via **`stdio`**:
+RelayOps exposes 6 Audit & Remediation MCP v2 tools (`scan_live_url`, `inspect_repo_files`, `check_npm_supply_chain`, `ast_security_scan`, `generate_fix_bundle`, `open_patch_pr`) over **`stdio`** and **Streamable HTTP** (`POST /api/mcp`):
 
 ```json
 {
@@ -85,30 +85,28 @@ Connect Claude Desktop, Cursor, or Antigravity via **`stdio`**:
 }
 ```
 
-Or connect via **Streamable HTTP** at `POST /api/mcp` when deployed.
-
 ---
 
 ## Zero-Cost Deployment (Vercel + Neon)
 
-1. Provision a free **Neon Postgres** project (`1 GB` storage, `100 CU-hours/mo`, scales to zero after 5 min idle).
+1. Provision a free **Neon Postgres** database (`1 GB` storage, scales to zero after 5 min idle).
 2. Push the Drizzle schema:
    ```bash
    DIRECT_URL="postgres://..." npm run db:push
    ```
-3. Import into **Vercel Hobby** (`apps/web` root directory) and set `DATABASE_URL` (Neon **Pooled** URL), `SANDBOX_COOKIE_SECRET`, `WEBHOOK_HMAC_SECRET`, `CRON_SECRET`, and optional LLM/Upstash keys.
-4. `apps/web/vercel.json` schedules a once-daily `/api/cron/cleanup` job pruning sandbox workspaces older than `24h`.
+3. Import into **Vercel Hobby** (`apps/web` root directory) and set `DATABASE_URL` (Neon pooled connection string), `SANDBOX_COOKIE_SECRET`, `WEBHOOK_HMAC_SECRET`, `CRON_SECRET`, and optional LLM/Upstash keys.
+4. `apps/web/vercel.json` schedules `/api/cron/cleanup` to prune stale sandbox workspaces automatically.
 
 ---
 
 ## Commands
 
 ```bash
-npm run check            # TypeScript strict check across packages/core & apps/web
-npm run test             # Unit + PGlite concurrency + MCP + API route tests
-npm run eval             # 36-case eval & red-team benchmark -> evals/latest-report.json
+npm run check            # TypeScript check across packages/core & apps/web
+npm run test             # Unit + PGlite integration tests (Vitest)
+npm run eval             # 24-case audit & red-team benchmark -> evals/latest-report.json
 npm run build            # Production Next.js 16 Turbopack build
-npm run test:e2e         # Playwright browser E2E suite
+npm run test:e2e         # Playwright E2E suite (desktop 1440x900 + mobile 390x844)
 npm run mcp:stdio        # Run MCP v2 server over stdio
-npm run worker           # Run standalone SKIP LOCKED polling worker
+npm run worker           # Run standalone SKIP LOCKED queue worker
 ```

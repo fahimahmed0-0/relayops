@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   ApprovalDecisionInputSchema,
-  decideApproval,
+  decideCodePatchApproval,
   dispatchOperationalAlert,
   getDb,
 } from '@relayops/core';
@@ -30,16 +30,19 @@ export async function POST(
 
   const { workspaceId } = await getOrCreateWorkspace(req.headers.get('x-relayops-workspace'));
   const { db } = await getDb();
+  const transientToken =
+    parsed.data.githubToken || req.headers.get('x-github-token')?.trim() || undefined;
 
   try {
-    const result = await decideApproval(db, {
+    const result = await decideCodePatchApproval(db, {
       workspaceId,
       approvalId,
       decision: parsed.data.decision,
       actor: parsed.data.actor,
       reason: parsed.data.reason,
-      editedAmountCents: parsed.data.editedAmountCents,
       idempotencyKey: parsed.data.idempotencyKey,
+      githubToken: transientToken,
+      exportOnly: parsed.data.exportOnly,
     });
 
     if (!result.idempotentReplay) {
@@ -47,7 +50,7 @@ export async function POST(
         await dispatchOperationalAlert({
           incidentId: approvalId,
           status: result.status,
-          title: `Approval ${approvalId} -> ${result.status}`,
+          title: `Patch Approval ${approvalId} -> ${result.status}`,
           summary: result.message,
         });
       });

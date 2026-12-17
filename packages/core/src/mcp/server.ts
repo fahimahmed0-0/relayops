@@ -1,53 +1,61 @@
 import { createMcpHandler, McpServer, type StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 import type { RelayDb } from '../db/client';
 import { getDb } from '../db/client';
-import { MAX_SINGLE_REFUND_CENTS } from '../policy/engine';
-import { executeRelayTool, TOOL_DEFINITIONS } from './tools';
+import { AUDIT_TOOL_DEFINITIONS, executeAuditTool } from './audit-tools';
+import { CI_TOOL_DEFINITIONS, executeCiTool } from './ci-tools';
 
-export function createRelayOpsMcpServer(db: RelayDb): McpServer {
+interface McpToolDef {
+  name: string;
+  tier: string;
+  description: string;
+  schema: unknown;
+}
+
+function createConfiguredMcpServer(
+  name: string,
+  version: string,
+  defs: readonly McpToolDef[],
+  executor: (toolName: string, args: unknown) => Promise<{ ok: boolean }>,
+): McpServer {
   const server = new McpServer(
-    {
-      name: 'relayops-mcp',
-      version: '1.0.0',
-    },
-    {
-      capabilities: {
-        tools: {},
-        resources: {},
-      },
-    },
+    { name, version },
+    { capabilities: { tools: {}, resources: {} } },
   );
 
-  for (const def of TOOL_DEFINITIONS) {
+  for (const def of defs) {
     server.registerTool(
       def.name,
       {
         title: def.name,
         description: `[tier:${def.tier}] ${def.description}`,
-        inputSchema: def.schema as unknown as StandardSchemaWithJSON,
+        inputSchema: def.schema as StandardSchemaWithJSON,
       },
       async (args) => {
-        const outcome = await executeRelayTool(db, def.name, args, {
-          actor: 'external-mcp-client',
-        });
+        const outcome = await executor(def.name, args);
         return {
           isError: !outcome.ok,
-          content: [
-            {
-              type: 'text' as const,
-              text: JSON.stringify(outcome, null, 2),
-            },
-          ],
+          content: [{ type: 'text' as const, text: JSON.stringify(outcome, null, 2) }],
         };
       },
     );
   }
 
+  return server;
+}
+
+export function createCiMcpServer(db: RelayDb): McpServer {
+  const server = createConfiguredMcpServer(
+    'relayops-ci-mcp',
+    '2.0.0',
+    CI_TOOL_DEFINITIONS,
+    (name, args) => executeCiTool(db, name, args, { actor: 'external-mcp-client' }),
+  );
+
   server.registerResource(
-    'policy-invariants',
-    'relayops://policies/invariants',
+    'ci-policy-invariants',
+    'relayops://ci/invariants',
     {
-      title: 'Deterministic Guardrail & Invariant Rules',
+      title: 'Zero-Trust CI Patch & AST Policy Invariants',
       mimeType: 'application/json',
     },
     async (uri) => ({
@@ -56,11 +64,13 @@ export function createRelayOpsMcpServer(db: RelayDb): McpServer {
           uri: uri.href,
           text: JSON.stringify(
             {
-              maxSingleRefundCents: MAX_SINGLE_REFUND_CENTS,
-              hitlRequiredForAllMutations: true,
-              ledgerMustBalanceToZero: true,
-              disallowLockReleaseOnPaidOrders: true,
-              promptInjectionBlocksAutonomousMutations: true,
+              protectedPathsBlocked: ['.github/workflows/**', '.github/actions/**', '.env*', 'lockfiles'],
+              maxFilesPerPatch: 3,
+              maxChangedLines: 150,
+              requireTypeScriptAstZeroErrors: true,
+              requireUnifiedDiffRoundtrip: true,
+              hitlApprovalRequiredBeforePr: true,
+              patStoredInDatabase: false,
             },
             null,
             2,
@@ -71,10 +81,10 @@ export function createRelayOpsMcpServer(db: RelayDb): McpServer {
   );
 
   server.registerResource(
-    'tools-manifest',
-    'relayops://tools/manifest',
+    'ci-tools-manifest',
+    'relayops://ci/tools/manifest',
     {
-      title: 'RelayOps MCP Tool Tier Manifest',
+      title: 'RelayOps CI & Repo MCP Tool Tier Manifest',
       mimeType: 'application/json',
     },
     async (uri) => ({
@@ -82,7 +92,7 @@ export function createRelayOpsMcpServer(db: RelayDb): McpServer {
         {
           uri: uri.href,
           text: JSON.stringify(
-            TOOL_DEFINITIONS.map((t) => ({
+            CI_TOOL_DEFINITIONS.map((t) => ({
               name: t.name,
               tier: t.tier,
               description: t.description,
@@ -98,9 +108,54 @@ export function createRelayOpsMcpServer(db: RelayDb): McpServer {
   return server;
 }
 
-export function createRelayOpsMcpHttpHandler(dbOverride?: RelayDb) {
+export function createCiMcpHttpHandler(dbOverride?: RelayDb) {
   return createMcpHandler(async () => {
     const db = dbOverride ?? (await getDb()).db;
-    return createRelayOpsMcpServer(db);
+    return createCiMcpServer(db);
+  });
+}
+
+export function createAuditMcpServer(db: RelayDb): McpServer {
+  const server = createConfiguredMcpServer(
+    'relayops-audit-mcp',
+    '3.0.0',
+    AUDIT_TOOL_DEFINITIONS,
+    (name, args) => executeAuditTool(db, name, args, { actor: 'external-mcp-client' }),
+  );
+
+  server.registerResource(
+    'audit-policy-invariants',
+    'relayops://audit/invariants',
+    {
+      title: 'Zero-Key Auditor Security & Verification Rules',
+      mimeType: 'application/json',
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          text: JSON.stringify(
+            {
+              ssrfPrivateCidrsBlocked: true,
+              zeroLlmKeyRequiredForFullScan: true,
+              astRegexFalsePositiveSafe: true,
+              protectedPathsBlocked: ['.github/workflows/**', '.env*', 'lockfiles'],
+              hitlApprovalRequiredBeforePr: true,
+            },
+            null,
+            2,
+          ),
+        },
+      ],
+    }),
+  );
+
+  return server;
+}
+
+export function createAuditMcpHttpHandler(dbOverride?: RelayDb) {
+  return createMcpHandler(async () => {
+    const db = dbOverride ?? (await getDb()).db;
+    return createAuditMcpServer(db);
   });
 }

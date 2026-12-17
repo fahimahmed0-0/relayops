@@ -6,7 +6,7 @@ import type { IncidentStatus } from './schemas';
 
 const ALLOWED_TRANSITIONS: Record<IncidentStatus, readonly IncidentStatus[]> = {
   OPEN: ['TRIAGING', 'BLOCKED', 'ESCALATED'],
-  TRIAGING: ['AWAITING_APPROVAL', 'BLOCKED', 'ESCALATED'],
+  TRIAGING: ['AWAITING_APPROVAL', 'VERIFIED', 'BLOCKED', 'ESCALATED'],
   AWAITING_APPROVAL: ['EXECUTING', 'REJECTED', 'ESCALATED', 'BLOCKED'],
   EXECUTING: ['VERIFIED', 'ROLLED_BACK'],
   VERIFIED: [],

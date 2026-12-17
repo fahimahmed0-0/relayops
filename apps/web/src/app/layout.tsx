@@ -23,9 +23,9 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: 'RelayOps — Verifiable AI Operations & Incident Control Plane',
+  title: 'RelayOps — Zero-Key Live Security, Supply-Chain & Production Auditor',
   description:
-    'Event-driven AI operations control plane with MCP v2, deterministic policy guardrails, human-in-the-loop approvals, and automated red-team evals.',
+    'Deterministic pre-launch auditor with live JS bundle secret detection, npm slopsquatting & OSV.dev CVE checks, TypeScript AST security scanning, and HITL-verified .patch / GitHub PR repairs.',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

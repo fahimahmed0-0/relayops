@@ -1,17 +1,16 @@
-import { describe, expect, it, afterEach } from 'vitest';
-import { eq, sql } from 'drizzle-orm';
+import { afterEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import {
   createIsolatedTestDb,
   initConnection,
-  ledgerEntries,
-  orders,
   pruneStaleWorkspaces,
   resetWorkspace,
+  runbooks,
   seedWorkspace,
   workspaces,
 } from '@relayops/core';
 
-describe('Phase 1: Workspace DB, Seeding & Isolation (T1.1–T1.3)', () => {
+describe('Core Infrastructure: Workspace DB, Seeding & Isolation (T1.1–T1.3)', () => {
   const closers: Array<() => Promise<void>> = [];
 
   afterEach(async () => {
@@ -23,70 +22,50 @@ describe('Phase 1: Workspace DB, Seeding & Isolation (T1.1–T1.3)', () => {
     delete process.env.DATABASE_URL;
   });
 
-  it('T1.1: boots PGlite with zero config and seeds balanced double-entry ledger', async () => {
+  it('T1.1: boots PGlite with zero config and seeds policy runbooks', async () => {
     const { db, engine, close } = await createIsolatedTestDb();
     closers.push(close);
 
     expect(engine).toBe('pglite');
-    await seedWorkspace(db, 'ws_alpha');
+    await seedWorkspace(db, 'ws_test_1', 'Test Sandbox');
 
-    const wsOrders = await db.select().from(orders).where(eq(orders.workspaceId, 'ws_alpha'));
-    expect(wsOrders).toHaveLength(3);
+    const wsRows = await db.select().from(workspaces).where(eq(workspaces.id, 'ws_test_1'));
+    expect(wsRows).toHaveLength(1);
 
-    const ledgerRows = await db
-      .select()
-      .from(ledgerEntries)
-      .where(eq(ledgerEntries.workspaceId, 'ws_alpha'));
-    expect(ledgerRows).toHaveLength(4);
-
-    const netDelta = ledgerRows.reduce(
-      (acc, row) => acc + (row.entryType === 'DEBIT' ? row.amountCents : -row.amountCents),
-      0,
-    );
-    expect(netDelta).toBe(0);
+    const rbRows = await db.select().from(runbooks).where(eq(runbooks.workspaceId, 'ws_test_1'));
+    expect(rbRows).toHaveLength(3);
   });
 
   it('T1.2: isolates rows strictly by workspace_id and resets cleanly', async () => {
     const { db, close } = await createIsolatedTestDb();
     closers.push(close);
 
-    await seedWorkspace(db, 'ws_one');
-    await seedWorkspace(db, 'ws_two');
+    await seedWorkspace(db, 'ws_a');
+    await seedWorkspace(db, 'ws_b');
 
-    const oneOrders = await db.select().from(orders).where(eq(orders.workspaceId, 'ws_one'));
-    const twoOrders = await db.select().from(orders).where(eq(orders.workspaceId, 'ws_two'));
-    expect(oneOrders).toHaveLength(3);
-    expect(twoOrders).toHaveLength(3);
-    expect(oneOrders.every((o) => o.id.startsWith('ws_one:'))).toBe(true);
-    expect(twoOrders.every((o) => o.id.startsWith('ws_two:'))).toBe(true);
+    const aBooks = await db.select().from(runbooks).where(eq(runbooks.workspaceId, 'ws_a'));
+    const bBooks = await db.select().from(runbooks).where(eq(runbooks.workspaceId, 'ws_b'));
+    expect(aBooks.every((r) => r.workspaceId === 'ws_a')).toBe(true);
+    expect(bBooks.every((r) => r.workspaceId === 'ws_b')).toBe(true);
 
-    // Mutate ws_one then reset; ws_two remains untouched
+    await resetWorkspace(db, 'ws_a');
+    expect(await db.select().from(runbooks).where(eq(runbooks.workspaceId, 'ws_a'))).toHaveLength(3);
+    expect(await db.select().from(runbooks).where(eq(runbooks.workspaceId, 'ws_b'))).toHaveLength(3);
+
     await db
-      .update(orders)
-      .set({ status: 'REFUNDED' })
-      .where(eq(orders.id, 'ws_one:ord_1001'));
-    await resetWorkspace(db, 'ws_one');
+      .update(workspaces)
+      .set({ lastActiveAt: new Date(Date.now() - 48 * 60 * 60 * 1000) })
+      .where(eq(workspaces.id, 'ws_a'));
 
-    const [restored] = await db
-      .select()
-      .from(orders)
-      .where(eq(orders.id, 'ws_one:ord_1001'));
-    expect(restored?.status).toBe('PAID');
-
-    // Prune stale workspaces older than 24h
-    await db.execute(
-      sql`UPDATE workspaces SET last_active_at = NOW() - INTERVAL '30 hours' WHERE id = 'ws_one'`,
-    );
     const pruned = await pruneStaleWorkspaces(db, 24);
     expect(pruned).toBe(1);
-
-    const remainingWs = await db.select().from(workspaces);
-    expect(remainingWs.map((w) => w.id)).toEqual(['ws_two']);
+    expect(await db.select().from(workspaces).where(eq(workspaces.id, 'ws_a'))).toHaveLength(0);
+    expect(await db.select().from(workspaces).where(eq(workspaces.id, 'ws_b'))).toHaveLength(1);
   });
 
-  it('T1.3: refuses ephemeral PGlite on Vercel production when DATABASE_URL is absent', () => {
+  it('T1.3: refuses ephemeral PGlite on Vercel when DATABASE_URL is absent', () => {
     process.env.VERCEL = '1';
     delete process.env.DATABASE_URL;
-    expect(() => initConnection({ databaseUrl: '' })).toThrow(/DATABASE_URL is required/i);
+    expect(() => initConnection()).toThrow(/DATABASE_URL is required in Vercel production/i);
   });
 });
