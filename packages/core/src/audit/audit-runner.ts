@@ -53,7 +53,7 @@ export interface ProjectAuditResult {
 }
 
 const LOCKFILE_RE = /(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i;
-const PACKAGE_JSON_RE = /^(?:(?:packages|apps)\/[^/]+\/)?package\.json$/i;
+const PACKAGE_JSON_RE = /^(?!.*(?:^|\/)node_modules\/)(?:[^/]+\/)?(?:[^/]+\/)?package\.json$/i;
 const PRIORITY_CODE_RE =
   /(?:^|\/)(?:next\.config\.[^/]+|middleware\.[^/]+|\.github\/workflows\/.+\.ya?ml|(?:src|packages\/[^/]+\/src|apps\/[^/]+\/src)\/.*\.(?:ts|tsx|js|jsx|mjs))$/i;
 
@@ -606,9 +606,17 @@ export async function runProjectAudit(
         const supFindings: DraftAuditFinding[] = [];
 
         for (const pf of pkgFiles.slice(0, 3)) {
+          const pfDir = pf.filePath.includes('/')
+            ? pf.filePath.slice(0, pf.filePath.lastIndexOf('/') + 1)
+            : '';
+          const localOrRootLockfile =
+            lockfilePresent &&
+            (treePaths.some((p) => !p.includes('/') && LOCKFILE_RE.test(p)) ||
+              treePaths.some((p) => p.startsWith(pfDir) && LOCKFILE_RE.test(p.slice(pfDir.length))));
+
           const rep = await auditNpmDependencies({
             packageJsonText: pf.content,
-            lockfilePresent: pf.filePath === 'package.json' ? lockfilePresent : undefined,
+            lockfilePresent: localOrRootLockfile,
             knownWorkspacePackageNames,
             fetchImpl: effectiveSupplyFetch,
             filePathLabel: pf.filePath,
