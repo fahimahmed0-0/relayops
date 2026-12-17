@@ -173,10 +173,10 @@ export function AuditRail({
                 type="password"
                 aria-label="Optional Read-Only GitHub Token"
                 data-testid="repo-token-input"
-                placeholder="Paste read-only GitHub PAT to audit private repos (never saved to DB)"
+                placeholder="Read-only GitHub PAT (in-memory only · never saved)"
                 value={githubToken}
                 onChange={(e) => setGithubToken(e.target.value)}
-                className="w-full rounded-lg border border-white/10 bg-[#08090f] px-3 py-1.5 font-mono-tabular text-xs text-white placeholder:text-[#667085] outline-none focus:border-[#4f7cff] sm:max-w-md"
+                className="w-full rounded-lg border border-white/10 bg-[#08090f] px-3 py-1.5 font-mono-tabular text-xs text-white placeholder:text-[#667085] outline-none focus:border-[#4f7cff] sm:max-w-lg"
               />
             )}
           </div>

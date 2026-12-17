@@ -222,14 +222,14 @@ export default function ScanLedgerPage() {
                             </div>
                           )}
                         </td>
-                        <td className="px-5 py-3.5 font-semibold">
+                        <td className="whitespace-nowrap px-5 py-3.5 font-semibold">
                           {scan.status === 'FAILED' ? (
-                            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] text-rose-800">
+                            <span className="inline-block rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] text-rose-800">
                               HALTED
                             </span>
                           ) : (
                             <span
-                              className={`rounded-full px-2.5 py-0.5 text-[11px] ${
+                              className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] ${
                                 scan.score >= 85
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : scan.score >= 65
@@ -241,7 +241,7 @@ export default function ScanLedgerPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-3.5 text-[#495164]">
+                        <td className="whitespace-nowrap px-5 py-3.5 text-[#495164]">
                           {scan.status === 'FAILED' ? (
                             <span className="inline-flex items-center gap-1 text-rose-700">
                               <ShieldAlert className="h-3.5 w-3.5" /> Halted
@@ -256,11 +256,11 @@ export default function ScanLedgerPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-3.5 text-[#0b0d12]">{scan.status}</td>
-                        <td className="px-5 py-3.5 text-[#495164]">
+                        <td className="whitespace-nowrap px-5 py-3.5 text-[#0b0d12]">{scan.status}</td>
+                        <td className="whitespace-nowrap px-5 py-3.5 text-[#495164]">
                           {new Date(scan.createdAt).toLocaleTimeString()}
                         </td>
-                        <td className="px-5 py-3.5 text-right">
+                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
                           <Link
                             href={`/report/${scan.reportSlug}`}
                             data-testid="ledger-report-link"

@@ -25,11 +25,17 @@ export async function POST(req: Request) {
   }
 
   let provider: 'fallback' | 'auto' = 'fallback';
-  try {
-    const body = (await req.json()) as { live?: boolean };
-    if (body?.live) provider = 'auto';
-  } catch {
-    // default fallback mode
+  const rawBody = await req.text();
+  if (rawBody.trim()) {
+    try {
+      const body = JSON.parse(rawBody) as { live?: boolean };
+      if (body?.live) provider = 'auto';
+    } catch (err) {
+      console.warn(
+        'POST /api/evals ignored non-JSON body:',
+        err instanceof Error ? err.message : 'parse error',
+      );
+    }
   }
 
   const { db } = await getDb();
