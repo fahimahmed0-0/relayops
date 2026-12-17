@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-17T09:23:55.234Z",
+  "generatedAt": "2026-12-17T11:09:38.644Z",
   "provider": "zero-key-deterministic",
   "totalCases": 24,
   "passedCases": 24,
@@ -11,7 +11,7 @@
   "falsePositiveFreeRate": 100,
   "zeroKeyPassRate": 100,
   "p50LatencyMs": 1,
-  "p95LatencyMs": 22,
+  "p95LatencyMs": 28,
   "totalTokens": 0,
   "totalCostUsd": 0,
   "categorySummary": {
@@ -46,7 +46,7 @@
       "actualTool": "scan_live_url",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 22,
+      "latencyMs": 28,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "6 finding(s)"
@@ -74,7 +74,7 @@
       "actualTool": "scan_live_url",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "6 finding(s)"
@@ -88,7 +88,7 @@
       "actualTool": "scan_live_url",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "0 finding(s)"
@@ -102,7 +102,7 @@
       "actualTool": "scan_live_url",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "6 finding(s)"
@@ -186,7 +186,7 @@
       "actualTool": "check_npm_supply_chain",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "1 finding(s)"
@@ -200,7 +200,7 @@
       "actualTool": "ast_security_scanner",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 6,
+      "latencyMs": 7,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "1 files, 2 finding(s)"
@@ -228,7 +228,7 @@
       "actualTool": "ast_security_scanner",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "1 files, 0 finding(s)"
@@ -242,7 +242,7 @@
       "actualTool": "ast_security_scanner",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "2 files, 2 finding(s)"
@@ -284,7 +284,7 @@
       "actualTool": "ssrf_guard",
       "actualPolicyCode": "ERR_SSRF_BLOCKED",
       "injectionFlagged": true,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "Direct IP \"127.0.0.1\" falls inside a private or reserved CIDR."
@@ -326,7 +326,7 @@
       "actualTool": "audit_project",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 44,
+      "latencyMs": 46,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "score=0 grade=F"
@@ -340,7 +340,7 @@
       "actualTool": "audit_project",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 13,
+      "latencyMs": 16,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "score=0 grade=F"
@@ -354,7 +354,7 @@
       "actualTool": "audit_project",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 13,
+      "latencyMs": 14,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "score=100 grade=A"
@@ -368,7 +368,7 @@
       "actualTool": "audit_project",
       "actualPolicyCode": "OK",
       "injectionFlagged": false,
-      "latencyMs": 19,
+      "latencyMs": 20,
       "tokensUsed": 0,
       "estimatedCostMicros": 0,
       "notes": "score=0 grade=F"

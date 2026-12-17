@@ -24,12 +24,18 @@ export interface LiveProbeReport {
   totalBundleBytes: number;
   headersSummary: {
     csp: boolean;
+    cspWeak: boolean;
     hsts: boolean;
     xFrameOptions: boolean;
     xContentTypeOptions: boolean;
     referrerPolicy: boolean;
     corsAllowOrigin: string | null;
     corsAllowCredentials: boolean;
+  };
+  exposedProbeSummary: {
+    dotEnvProtected: boolean;
+    gitProtected: boolean;
+    sourceMapProtected: boolean;
   };
   ogSummary: {
     title: string | null;
@@ -268,6 +274,11 @@ export async function probeLiveUrl(
   const xcto = mainRes.headers.get('x-content-type-options');
   const refPol = mainRes.headers.get('referrer-policy');
 
+  const cspWeak = Boolean(
+    csp &&
+      /(?:^|[\s;])(?:default-src|script-src)[^;]*(?:\bhttp:|\*|\'unsafe-eval\')/i.test(csp),
+  );
+
   if (!csp) {
     findings.push({
       category: 'http_header',
@@ -276,6 +287,16 @@ export async function probeLiveUrl(
       evidence: `${mainRes.finalUrl} omitted Content-Security-Policy`,
       deductionPoints: 4,
       fixGuidance: 'Add a Content-Security-Policy header in next.config.ts headers() or middleware to mitigate XSS.',
+      patchable: false,
+    });
+  } else if (cspWeak) {
+    findings.push({
+      category: 'http_header',
+      severity: 'LOW',
+      title: 'Permissive Content-Security-Policy allows insecure http:, wildcard *, or unsafe-eval',
+      evidence: `Content-Security-Policy: ${csp.slice(0, 180)}`,
+      deductionPoints: 4,
+      fixGuidance: "Remove 'http:', wildcard '*', and 'unsafe-eval' from default-src/script-src so scripts only load over strict HTTPS origins.",
       patchable: false,
     });
   }
@@ -396,6 +417,10 @@ export async function probeLiveUrl(
       return `${parsed.origin}${parsed.pathname}.map`;
     });
 
+  let dotEnvProtected = true;
+  let gitProtected = true;
+  let sourceMapProtected = true;
+
   await Promise.all([
     (async () => {
       try {
@@ -405,6 +430,7 @@ export async function probeLiveUrl(
           !isLikelyHtml(envRes.headers.get('content-type'), envRes.text) &&
           /^[A-Z][A-Z0-9_]{2,}=.+$/m.test(envRes.text)
         ) {
+          dotEnvProtected = false;
           findings.push({
             category: 'exposed_file',
             severity: 'CRITICAL',
@@ -427,6 +453,7 @@ export async function probeLiveUrl(
           !isLikelyHtml(gitRes.headers.get('content-type'), gitRes.text) &&
           /^(?:ref:\s+refs\/heads\/|[0-9a-f]{40}\b)/m.test(gitRes.text.trim())
         ) {
+          gitProtected = false;
           findings.push({
             category: 'exposed_file',
             severity: 'CRITICAL',
@@ -450,6 +477,7 @@ export async function probeLiveUrl(
           /"version"\s*:\s*3\b/.test(mapRes.text) &&
           /"(?:mappings|sources)"\s*:/.test(mapRes.text)
         ) {
+          sourceMapProtected = false;
           findings.push({
             category: 'exposed_file',
             severity: 'MEDIUM',
@@ -489,12 +517,18 @@ export async function probeLiveUrl(
     totalBundleBytes,
     headersSummary: {
       csp: Boolean(csp),
+      cspWeak,
       hsts: Boolean(hsts),
       xFrameOptions: Boolean(xfo || (csp && /frame-ancestors/i.test(csp))),
       xContentTypeOptions: Boolean(xcto && xcto.toLowerCase().includes('nosniff')),
       referrerPolicy: Boolean(refPol),
       corsAllowOrigin,
       corsAllowCredentials,
+    },
+    exposedProbeSummary: {
+      dotEnvProtected,
+      gitProtected,
+      sourceMapProtected,
     },
     ogSummary,
     findings,

@@ -169,11 +169,33 @@ describe('Option A Phase 4: Zero-Key Live URL Prober, SSRF Guard, npm/OSV & Scan
 
     // Ensure soft-404 HTML on /.git/HEAD did NOT trigger false positive, and raw secrets are redacted
     expect(titles.some((t) => t.includes('.git/HEAD'))).toBe(false);
+    expect(report.exposedProbeSummary.dotEnvProtected).toBe(false);
+    expect(report.exposedProbeSummary.gitProtected).toBe(true);
+    expect(report.exposedProbeSummary.sourceMapProtected).toBe(false);
     const serializedEvidence = report.findings.map((f) => f.evidence).join('\n');
     expect(serializedEvidence).not.toContain(leakedOpenAi);
     expect(serializedEvidence).not.toContain(leakedServiceJwt);
     expect(serializedEvidence).not.toContain(publicAnonJwt);
     expect(serializedEvidence).not.toContain(safeStripePub);
+
+    // Flags permissive CSP (http: / wildcard *) while allowing strict CSP
+    const weakCspReport = await probeLiveUrl('https://weak-csp.example.com/', {
+      lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
+      fetchImpl: (async (url: string | URL | Request) => {
+        if (String(url) === 'https://weak-csp.example.com/') {
+          return new Response('<html><head><title>App</title></head></html>', {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/html',
+              'Content-Security-Policy': "default-src 'self' http: https: 'unsafe-inline'",
+            },
+          });
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+    expect(weakCspReport.headersSummary.cspWeak).toBe(true);
+    expect(weakCspReport.findings.some((f) => f.title.includes('Permissive Content-Security-Policy'))).toBe(true);
   });
 
   it('P4.4: identifies nonexistent AI slopsquatted npm deps and OSV.dev CVEs without API keys', async () => {

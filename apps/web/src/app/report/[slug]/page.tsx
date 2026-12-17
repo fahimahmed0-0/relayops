@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { getDb, getPublicReportBySlug } from '@relayops/core';
+import { AuditCoverageMatrix } from '@/components/AuditCoverageMatrix';
 import { CopyPromptButton } from '@/components/CopyPromptButton';
 import { DiffLines } from '@/components/DiffLines';
 import { TopBar } from '@/components/TopBar';
@@ -132,16 +133,28 @@ export default async function PublicReportPage({
             <div className="flex items-center gap-3">
               <div
                 data-testid="public-report-score"
-                className={`rounded-2xl border px-5 py-3 text-center font-mono-tabular ${gradeTone(scan.grade)}`}
+                className={`rounded-2xl border px-5 py-3 text-center font-mono-tabular ${
+                  scan.status === 'FAILED'
+                    ? 'border-rose-500/40 bg-rose-50 text-rose-800'
+                    : gradeTone(scan.grade)
+                }`}
               >
                 <span className="block text-[10px] uppercase tracking-wider opacity-75">
-                  Security Score
+                  {scan.status === 'FAILED' ? 'Scan Status' : 'Security Score'}
                 </span>
-                <span className="mt-0.5 block text-3xl font-bold leading-none">
-                  {scan.score}
-                  <span className="text-base font-medium opacity-70">/100</span>
-                </span>
-                <span className="mt-1 inline-block text-xs font-semibold">Grade {scan.grade}</span>
+                {scan.status === 'FAILED' ? (
+                  <span className="mt-1 block text-2xl font-bold leading-none">HALTED</span>
+                ) : (
+                  <>
+                    <span className="mt-0.5 block text-3xl font-bold leading-none">
+                      {scan.score}
+                      <span className="text-base font-medium opacity-70">/100</span>
+                    </span>
+                    <span className="mt-1 inline-block text-xs font-semibold">
+                      Grade {scan.grade}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -172,6 +185,11 @@ export default async function PublicReportPage({
               <span className="mt-1 block text-xl font-semibold">{meta.supplyCheckedCount ?? 0}</span>
             </div>
           </div>
+
+          <AuditCoverageMatrix
+            status={scan.status}
+            metadataJson={scan.metadataJson as Record<string, unknown>}
+          />
 
           {scan.aiSummary && (
             <div className="mt-5 rounded-xl border border-[#4f7cff]/25 bg-white p-4">
@@ -215,7 +233,11 @@ export default async function PublicReportPage({
             </span>
           </div>
 
-          {sortedFindings.length === 0 ? (
+          {scan.status === 'FAILED' ? (
+            <div className="mt-5 rounded-xl border border-rose-500/30 bg-rose-50 p-5 text-sm text-rose-900">
+              Audit scan halted before finishing all checks. See the error banner above for details.
+            </div>
+          ) : sortedFindings.length === 0 ? (
             <div className="mt-5 flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-emerald-50 p-5 text-emerald-900">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
               <div>

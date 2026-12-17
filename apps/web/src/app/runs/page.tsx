@@ -223,20 +223,30 @@ export default function ScanLedgerPage() {
                           )}
                         </td>
                         <td className="px-5 py-3.5 font-semibold">
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] ${
-                              scan.score >= 85
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : scan.score >= 65
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {scan.score}/100 · {scan.grade}
-                          </span>
+                          {scan.status === 'FAILED' ? (
+                            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] text-rose-800">
+                              HALTED
+                            </span>
+                          ) : (
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] ${
+                                scan.score >= 85
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : scan.score >= 65
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {scan.score}/100 · {scan.grade}
+                            </span>
+                          )}
                         </td>
                         <td className="px-5 py-3.5 text-[#495164]">
-                          {scanFindings.length === 0 ? (
+                          {scan.status === 'FAILED' ? (
+                            <span className="inline-flex items-center gap-1 text-rose-700">
+                              <ShieldAlert className="h-3.5 w-3.5" /> Halted
+                            </span>
+                          ) : scanFindings.length === 0 ? (
                             <span className="inline-flex items-center gap-1 text-emerald-700">
                               <CheckCircle2 className="h-3.5 w-3.5" /> Clean
                             </span>

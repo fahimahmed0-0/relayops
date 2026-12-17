@@ -518,6 +518,13 @@ export async function runProjectAudit(
           if (err instanceof GitHubApiError && err.code === 'ERR_NO_WORKFLOW_RUNS') {
             return client.fetchDefaultBranchContext(parsedRepo!);
           }
+          if (err instanceof GitHubApiError && err.status === 404 && !params.input.githubToken) {
+            throw new GitHubApiError(
+              404,
+              'ERR_GITHUB_NOT_FOUND',
+              `Repository "${parsedRepo!.owner}/${parsedRepo!.repo}" is private or not found on GitHub. Expand "+ Private Repo Token" in the scan bar (in-memory only, never saved) to scan private repos, or make the repository public.`,
+            );
+          }
           throw err;
         });
 
@@ -770,12 +777,18 @@ export async function runProjectAudit(
         aiSummary: ai.summary,
         ideFixPrompt,
         metadataJson: {
-          astScannedFiles,
+          hasUrl: Boolean(targetUrl),
+          hasRepo: Boolean(parsedRepo),
+          ttfbMs: liveReport?.ttfbMs ?? null,
+          httpStatus: liveReport?.httpStatus ?? null,
           bundleCount: liveReport?.bundleUrlsScanned.length ?? 0,
+          totalBundleBytes: liveReport?.totalBundleBytes ?? 0,
+          astScannedFiles,
           supplyCheckedCount: supplyReport?.checkedCount ?? 0,
           approvalId: approvalId ?? null,
           codePatchId: codePatchId ?? null,
           headersSummary: liveReport?.headersSummary ?? null,
+          exposedProbeSummary: liveReport?.exposedProbeSummary ?? null,
           ogSummary: liveReport?.ogSummary ?? null,
         },
       })
@@ -849,7 +862,17 @@ export async function runProjectAudit(
     await db.transaction(async (tx) => {
       await tx
         .update(auditScans)
-        .set({ status: 'FAILED', metadataJson: { error: safeError } })
+        .set({
+          score: 0,
+          grade: 'F',
+          status: 'FAILED',
+          metadataJson: {
+            failed: true,
+            error: safeError,
+            hasUrl: Boolean(targetUrl),
+            hasRepo: Boolean(parsedRepo),
+          },
+        })
         .where(eq(auditScans.id, scanId));
 
       await tx

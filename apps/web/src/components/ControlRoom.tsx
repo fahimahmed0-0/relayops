@@ -17,6 +17,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { ensureGsap, Flip, prefersReducedMotion, scrambleTelemetry } from '@/lib/gsap';
+import { AuditCoverageMatrix } from './AuditCoverageMatrix';
 import { AuditRail, type AuditSnapshotKey } from './AuditRail';
 import { CopyPromptButton } from './CopyPromptButton';
 import { DiffLines } from './DiffLines';
@@ -306,18 +307,20 @@ export function ControlRoom() {
   const executeAudit = async (payload: {
     targetUrl?: string;
     repoOrUrl?: string;
+    githubToken?: string;
     snapshotId?: AuditSnapshotKey;
   }) => {
     setErrorMsg(null);
     setDecisionNote(null);
     setRunningAudit(true);
     setRunningSnapshot(payload.snapshotId ?? null);
+    const hasPrivateToken = Boolean(payload.githubToken?.trim());
 
     try {
       const res = await fetch('/api/audit/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, provider, async: true }),
+        body: JSON.stringify({ ...payload, provider, async: !hasPrivateToken }),
       });
 
       const json = (await res.json()) as {
@@ -328,10 +331,19 @@ export function ControlRoom() {
         streamUrl?: string;
       };
 
-      if (!res.ok || !json.streamUrl || !json.incidentId) {
+      if (!res.ok || !json.incidentId) {
         setErrorMsg(json.error ?? 'Audit could not start.');
         setRunningAudit(false);
         setRunningSnapshot(null);
+        await loadWorkspace();
+        return;
+      }
+
+      if (hasPrivateToken || !json.streamUrl) {
+        setSelectedIncidentId(json.incidentId);
+        setRunningAudit(false);
+        setRunningSnapshot(null);
+        await loadWorkspace();
         return;
       }
 
@@ -525,6 +537,11 @@ export function ControlRoom() {
                               {linkedScan.score}/100 {linkedScan.grade}
                             </span>
                           )}
+                          {linkedScan && linkedScan.status === 'FAILED' && (
+                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-rose-300">
+                              HALTED
+                            </span>
+                          )}
                           <span
                             className={`rounded-full border px-2 py-0.5 font-mono-tabular text-[10px] font-medium ${statusBadgeStyle(inc.status)}`}
                           >
@@ -592,15 +609,29 @@ export function ControlRoom() {
                       <div className="flex items-center gap-3">
                         <div
                           data-testid="audit-score-badge"
-                          className={`rounded-xl border px-3.5 py-2 text-right font-mono-tabular ${gradeAccentClass(selectedScan.grade)}`}
+                          className={`rounded-xl border px-3.5 py-2 text-right font-mono-tabular ${
+                            selectedScan.status === 'FAILED'
+                              ? 'border-rose-600/35 bg-rose-500/10 text-rose-700'
+                              : selectedScan.status !== 'COMPLETED'
+                                ? 'border-[#0b0d12]/15 bg-white text-[#525866]'
+                                : gradeAccentClass(selectedScan.grade)
+                          }`}
                         >
                           <span className="block text-[10px] uppercase tracking-wider opacity-75">
-                            Launch Score
+                            {selectedScan.status === 'FAILED' ? 'Scan Status' : 'Launch Score'}
                           </span>
                           <span className="text-2xl font-bold leading-none">
-                            {selectedScan.score}
-                            <span className="text-sm font-medium opacity-75">/100</span> ·{' '}
-                            {selectedScan.grade}
+                            {selectedScan.status === 'FAILED' ? (
+                              'HALTED'
+                            ) : selectedScan.status !== 'COMPLETED' ? (
+                              'SCANNING'
+                            ) : (
+                              <>
+                                {selectedScan.score}
+                                <span className="text-sm font-medium opacity-75">/100</span> ·{' '}
+                                {selectedScan.grade}
+                              </>
+                            )}
                           </span>
                         </div>
 
@@ -654,13 +685,21 @@ export function ControlRoom() {
                       </div>
                     )}
 
+                    {/* Verified Checks Matrix OR Halted Failure Banner */}
+                    <AuditCoverageMatrix
+                      status={selectedScan.status}
+                      metadataJson={selectedScan.metadataJson}
+                    />
+
                     {/* Verified Findings List */}
                     <div className="mt-4 space-y-2">
-                      {selectedFindings.length === 0 ? (
-                        <div className="flex items-center gap-2 rounded-lg border border-emerald-600/25 bg-emerald-500/10 p-3 text-xs text-emerald-900">
-                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                          <span>Zero security or supply-chain findings detected in this scan.</span>
-                        </div>
+                      {selectedScan.status === 'FAILED' ? null : selectedFindings.length === 0 ? (
+                        selectedScan.status === 'COMPLETED' ? (
+                          <div className="flex items-center gap-2 rounded-lg border border-emerald-600/25 bg-emerald-500/10 p-3 text-xs text-emerald-900">
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                            <span>Zero security or supply-chain findings detected in this scan.</span>
+                          </div>
+                        ) : null
                       ) : (
                         selectedFindings.map((f) => (
                           <div

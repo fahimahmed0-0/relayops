@@ -35,6 +35,7 @@ test.describe('Phase 7 E2E: Zero-Key Audit Control Room, Public Report, Ledger &
       timeout: 20_000,
     });
     await expect(page.getByTestId('audit-dossier')).toBeVisible();
+    await expect(page.getByTestId('verified-coverage-matrix')).toBeVisible();
     await expect(page.getByTestId('audit-score-badge')).toContainText(/\/100\s*·\s*[D-F]/);
     await expect(page.getByTestId('approval-sheet')).toBeVisible();
     await expect(page.getByTestId('copy-fix-prompt-btn')).toBeVisible();
@@ -83,6 +84,7 @@ test.describe('Phase 7 E2E: Zero-Key Audit Control Room, Public Report, Ledger &
       timeout: 20_000,
     });
     await expect(page.getByTestId('audit-score-badge')).toContainText(/100\/100\s*·\s*A/);
+    await expect(page.getByTestId('verified-coverage-matrix')).toContainText('Strict');
     await expect(page.getByTestId('approval-sheet')).toHaveCount(0);
 
     // 5. Verify /runs Scan Ledger

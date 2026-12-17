@@ -69,11 +69,13 @@ export function AuditRail({
   running: boolean;
   runningSnapshot: string | null;
   errorMsg: string | null;
-  onRunTarget: (params: { targetUrl?: string; repoOrUrl?: string }) => void;
+  onRunTarget: (params: { targetUrl?: string; repoOrUrl?: string; githubToken?: string }) => void;
   onRunSnapshot: (key: AuditSnapshotKey) => void;
 }) {
   const [targetUrl, setTargetUrl] = useState('');
   const [repoOrUrl, setRepoOrUrl] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [githubToken, setGithubToken] = useState('');
   const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
@@ -90,10 +92,12 @@ export function AuditRail({
     if (running) return;
     const u = targetUrl.trim();
     const r = repoOrUrl.trim();
+    const tok = githubToken.trim();
     if (!u && !r) return;
     onRunTarget({
       ...(u ? { targetUrl: u } : {}),
       ...(r ? { repoOrUrl: r } : {}),
+      ...(tok ? { githubToken: tok } : {}),
     });
   };
 
@@ -137,7 +141,7 @@ export function AuditRail({
               type="text"
               aria-label="GitHub Repo URL"
               data-testid="repo-url-input"
-              placeholder="Optional GitHub repo (owner/repo)"
+              placeholder="Optional GitHub repo (owner/repo or URL)"
               value={repoOrUrl}
               onChange={(e) => setRepoOrUrl(e.target.value)}
               className="w-full bg-transparent font-mono-tabular text-xs text-white placeholder:text-[#667085] outline-none"
@@ -153,6 +157,29 @@ export function AuditRail({
             <Play className="h-3.5 w-3.5" />
             <span>{running && !runningSnapshot ? 'Auditing…' : 'Run Live Audit'}</span>
           </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 lg:col-span-3">
+            <button
+              type="button"
+              onClick={() => setShowToken((v) => !v)}
+              className="font-mono-tabular text-[11px] text-[#939bb0] underline-offset-4 hover:text-white hover:underline"
+            >
+              {showToken
+                ? 'Hide Private Repo Token'
+                : '+ Private Repo Token (Optional · in-memory only, never stored)'}
+            </button>
+            {showToken && (
+              <input
+                type="password"
+                aria-label="Optional Read-Only GitHub Token"
+                data-testid="repo-token-input"
+                placeholder="Paste read-only GitHub PAT to audit private repos (never saved to DB)"
+                value={githubToken}
+                onChange={(e) => setGithubToken(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-[#08090f] px-3 py-1.5 font-mono-tabular text-xs text-white placeholder:text-[#667085] outline-none focus:border-[#4f7cff] sm:max-w-md"
+              />
+            )}
+          </div>
         </form>
 
         {errorMsg && (
