@@ -206,7 +206,18 @@ export function ControlRoom() {
 
   const loadWorkspace = useCallback(async () => {
     const res = await fetch('/api/incidents', { cache: 'no-store' });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      try {
+        const errJson = (await res.json()) as { error?: string };
+        if (errJson.error) setErrorMsg(errJson.error);
+      } catch (parseErr) {
+        console.warn(
+          'Failed to parse /api/incidents error response:',
+          parseErr instanceof Error ? parseErr.message : 'unknown error',
+        );
+      }
+      return null;
+    }
     const json = (await res.json()) as ControlRoomPayload;
     if (listContainerRef.current && !prefersReducedMotion()) {
       ensureGsap();

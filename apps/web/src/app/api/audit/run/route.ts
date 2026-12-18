@@ -70,10 +70,23 @@ export async function POST(req: Request) {
     throw err;
   }
 
-  const { workspaceId, cookieValue, isNew } = await getOrCreateWorkspace(
-    req.headers.get('x-relayops-workspace'),
-  );
-  const { db } = await getDb();
+  let workspaceId: string;
+  let cookieValue: string;
+  let isNew: boolean;
+  let db: Awaited<ReturnType<typeof getDb>>['db'];
+  try {
+    const ws = await getOrCreateWorkspace(req.headers.get('x-relayops-workspace'));
+    workspaceId = ws.workspaceId;
+    cookieValue = ws.cookieValue;
+    isNew = ws.isNew;
+    db = (await getDb()).db;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Database initialization failed';
+    return NextResponse.json(
+      { error: message, code: 'ERR_DB_UNAVAILABLE' },
+      { status: message.includes('DATABASE_URL') ? 503 : 500 },
+    );
+  }
 
   const attachCookie = (res: NextResponse) => {
     if (isNew && !req.headers.get('x-relayops-workspace')) {
