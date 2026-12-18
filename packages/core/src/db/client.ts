@@ -51,7 +51,8 @@ export async function createIsolatedTestDb(): Promise<{
 }
 
 export function initConnection(options: CreateDbOptions = {}): CachedConnection {
-  const databaseUrl = options.databaseUrl ?? process.env.DATABASE_URL?.trim() ?? '';
+  const databaseUrl =
+    options.databaseUrl ?? (process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim() || '');
   const isVercel = process.env.VERCEL === '1';
 
   if (isVercel && !databaseUrl) {
@@ -64,10 +65,12 @@ export function initConnection(options: CreateDbOptions = {}): CachedConnection 
     const pool = new Pool({ connectionString: databaseUrl });
     // NeonDatabase and PgliteDatabase share the Drizzle PgDatabase runtime surface
     const db = drizzleNeon(pool, { schema }) as unknown as RelayDb;
+    const ready =
+      process.env.AUTO_BOOTSTRAP_SCHEMA === 'false' ? Promise.resolve() : ensureSchema(db);
     return {
       db,
       engine: 'neon',
-      ready: Promise.resolve(),
+      ready,
       close: async () => {
         await pool.end();
       },
@@ -100,7 +103,19 @@ export async function getDb(): Promise<{ db: RelayDb; engine: DbEngine }> {
   if (!globalThis.__relayopsConn) {
     globalThis.__relayopsConn = initConnection();
   }
-  await globalThis.__relayopsConn.ready;
+  try {
+    await globalThis.__relayopsConn.ready;
+  } catch (err) {
+    const conn = globalThis.__relayopsConn;
+    globalThis.__relayopsConn = undefined;
+    await conn?.close().catch((closeErr) => {
+      console.warn(
+        'DB connection close after failed init:',
+        closeErr instanceof Error ? closeErr.message : 'unknown error',
+      );
+    });
+    throw err;
+  }
   return {
     db: globalThis.__relayopsConn.db,
     engine: globalThis.__relayopsConn.engine,
