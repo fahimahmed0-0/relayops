@@ -15,10 +15,17 @@ export async function GET() {
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
+    const detectedPostgresEnvKeys = Object.keys(process.env).filter(
+      (k) =>
+        /(?:DATABASE_URL|POSTGRES_URL|SUPABASE)/i.test(k) &&
+        !k.startsWith('NEXT_PUBLIC_') &&
+        Boolean(process.env[k]?.trim()),
+    );
     return NextResponse.json(
       {
         status: 'error',
         error: err instanceof Error ? err.message : 'Database initialization failed',
+        detectedDbEnvKeysCount: detectedPostgresEnvKeys.length,
       },
       { status: 500 },
     );

@@ -36,14 +36,27 @@ function resolvePgliteDataDir(customDir?: string): string {
 }
 
 function resolveRemoteDatabaseUrl(explicit?: string): string {
-  return (
-    explicit ??
-    (process.env.DATABASE_URL?.trim() ||
-      process.env.POSTGRES_URL?.trim() ||
-      process.env.POSTGRES_PRISMA_URL?.trim() ||
-      process.env.POSTGRES_URL_NON_POOLING?.trim() ||
-      '')
-  );
+  if (explicit !== undefined) return explicit;
+  const direct =
+    process.env.DATABASE_URL?.trim() ||
+    process.env.POSTGRES_URL?.trim() ||
+    process.env.POSTGRES_PRISMA_URL?.trim() ||
+    process.env.POSTGRES_URL_NON_POOLING?.trim();
+  if (direct) return direct;
+
+  // Support custom Vercel Marketplace prefixes (e.g., SUPABASE_POSTGRES_URL)
+  for (const [key, val] of Object.entries(process.env)) {
+    if (
+      /^(?:.+_)?(?:POSTGRES_URL|POSTGRES_PRISMA_URL|POSTGRES_URL_NON_POOLING|DATABASE_URL)$/i.test(
+        key,
+      ) &&
+      val &&
+      /^postgres(?:ql)?:\/\//i.test(val.trim())
+    ) {
+      return val.trim();
+    }
+  }
+  return '';
 }
 
 function detectRemoteEngine(databaseUrl: string): Exclude<DbEngine, 'pglite'> {
